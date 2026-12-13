@@ -191,6 +191,13 @@ struct ConversationThreadView: View {
     /// turn's entries behind for the next tap to flash before it re-renders.
     @State private var reviewingRefusals: OutputRefusalReview?
 
+    #if os(iOS)
+    /// The in-chat voice conversation sheet. iPhone/iPad only: the capture
+    /// path (audio session + on-device VAD) is tuned for iOS, and the entry
+    /// button is hidden on Mac until a desktop path exists.
+    @State private var showingVoiceChat = false
+    #endif
+
     var body: some View {
         ZStack(alignment: .bottom) {
             scrollContent
@@ -441,8 +448,39 @@ struct ConversationThreadView: View {
                     .accessibilityIdentifier("toolbar.copyConversation")
                 }
             }
+            #if os(iOS)
+            // In-chat voice conversation entry. A distinct control from the
+            // composer's dictation mic (which transcribes INTO the composer):
+            // this opens a continuous listen → reply → speak → re-listen loop.
+            if workbenchDestinationIsActive {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: { showingVoiceChat = true }) {
+                        Image(systemName: "waveform.circle.fill")
+                    }
+                    .accessibilityLabel(Text(LocalizedStringResource(
+                        "thread.voiceChat.button",
+                        defaultValue: "Voice conversation",
+                        locale: AppLocalization.locale,
+                        bundle: AppLocalization.resourceBundle)))
+                    .accessibilityIdentifier("toolbar.voiceChat")
+                }
+            }
+            #endif
         }
         #if os(iOS)
+        .sheet(isPresented: $showingVoiceChat) {
+            VoiceConversationSheet(
+                turnHandler: { text in
+                    try await sendVoiceTurnViaSheet(text)
+                },
+                speak: { text in
+                    await speakVoiceSessionReply(text)
+                },
+                onTurn: { _ in }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
         // Auto-speak hook 3/3: a reply tap while THIS thread is already open —
         // no remount (no `.onAppear`) and no message-count change (the reply was
         // persisted before the notification fired), so the only signal is the
@@ -488,6 +526,59 @@ struct ConversationThreadView: View {
         filePreview.cancelPendingPresentation()
         if speaker.state != .idle {
             speaker.stop()
+        }
+    }
+
+    // MARK: - Voice conversation sheet wiring
+
+    /// Send one voice turn and return the agent's reply text (nil = failure).
+    /// `sendUserTurn` does not return the reply — it lands in the store — so
+    /// snapshot the latest agent message before the send and read the new one
+    /// after. The send awaits the full converse round-trip, so by the time it
+    /// returns the reply is persisted.
+    private func sendVoiceTurnViaSheet(_ text: String) async throws -> String? {
+        let lastAgentID = viewModel.messages.last(where: { $0.role == "agent" })?.id
+        let priorError = viewModel.sendError
+        await viewModel.sendUserTurn(text, modality: .voice)
+
+        // The reply is persisted by the background delegate before the send
+        // resolves, but this view model's in-memory `messages` only catches up
+        // through an async `.conversationsDidChange` reload. Wait for the reply
+        // to land instead of racing that reload; bail out early if a real error
+        // surfaces in the meantime.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        while ContinuousClock.now < deadline {
+            if let reply = viewModel.messages.last(where: { $0.role == "agent" }),
+               reply.id != lastAgentID {
+                return reply.text
+            }
+            if let sendError = viewModel.sendError, sendError != priorError {
+                throw Self.voiceTurnError(sendError)
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw Self.voiceTurnError(viewModel.sendError ?? "The agent did not reply")
+    }
+
+    private static func voiceTurnError(_ message: String) -> NSError {
+        NSError(
+            domain: "VoiceConversationTurn",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+
+    /// Speak the reply through the thread's shared speaker so a new utterance
+    /// cleanly stops the prior one. Awaits playback end so the voice session
+    /// re-arms the mic only after the reply is done (half-duplex).
+    private func speakVoiceSessionReply(_ text: String) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var resumed = false
+            ReplyVoice.shared.speak(text, sanitize: true, onStateChange: nil) { _ in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume()
+            }
         }
     }
 

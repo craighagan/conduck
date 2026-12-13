@@ -259,6 +259,7 @@ nonisolated enum TempScratchSweeper {
         "conduck-carplay-converse-body-",   // CarPlay converse request body
         "conduck-watch-converse-body-",     // wrist converse request body (same history)
         "conduck-recorder-",                // shared mic recorder capture (audio)
+        "conduck-voicechat-",               // voice-conversation mic capture (audio)
         "apple-relay-",                     // Apple-relay clip movers (audio)
         "watch-capture-",                   // wrist recorder capture (audio)
         "watch-stt-audio-",                 // wrist STT multipart input copy (audio)

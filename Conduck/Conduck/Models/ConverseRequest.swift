@@ -54,24 +54,33 @@ nonisolated struct ConverseRequest: Encodable, Sendable {
     /// so the built-in / text-only wire stays byte-identical.
     let model: String?
 
-    init(messages: [Message], stream: Bool, model: String? = nil) {
+    /// Optional tool declarations. OMITTED from the encoded body when nil —
+    /// the hosted lane (OpenClaw/Hermes) and every pre-tools turn send the
+    /// golden `{messages, stream[, model]}` body unchanged. Only the custom
+    /// tool lane (an engine the user declared tool-capable) declares tools;
+    /// the client executes the returned calls itself (see `ToolLoop`).
+    let tools: [ToolCallSpec]?
+
+    init(messages: [Message], stream: Bool, model: String? = nil, tools: [ToolCallSpec]? = nil) {
         self.messages = messages
         self.stream = stream
         self.model = model
+        self.tools = tools
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, stream, model
+        case messages, stream, model, tools
     }
 
-    /// Custom encoder: OMIT `model` when nil (the synthesized encoder would
-    /// emit `"model": null`; `encodeIfPresent` drops the key entirely). Keeps
-    /// the built-in body exactly `{messages, stream}` as before.
+    /// Custom encoder: OMIT `model`/`tools` when nil (the synthesized encoder
+    /// would emit `"model": null`; `encodeIfPresent` drops the key entirely).
+    /// Keeps the built-in body exactly `{messages, stream}` as before.
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(messages, forKey: .messages)
         try container.encode(stream, forKey: .stream)
         try container.encodeIfPresent(model, forKey: .model)
+        try container.encodeIfPresent(tools, forKey: .tools)
     }
 
     /// Single user/assistant turn. `content` is multimodal: a `.text` case
@@ -83,12 +92,23 @@ nonisolated struct ConverseRequest: Encodable, Sendable {
         let role: String
         let content: Content
 
+        /// OpenAI tool-call turn payload (assistant requesting tools). When
+        /// non-nil the turn encodes `content` as JSON null plus `tool_calls`
+        /// — the wire shape engines expect. Only the local tool lane builds
+        /// these; stored history never carries them.
+        let toolCalls: [ToolCall]?
+
+        /// The id of the tool-call turn this result answers (`role: "tool"`).
+        let toolCallID: String?
+
         /// Back-compat initializer — keeps every existing `.init(role:content:)`
         /// call site (tests + history mapping) compiling and serialising a bare
         /// `content` string unchanged. Sets `.text`.
         init(role: String, content: String) {
             self.role = role
             self.content = .text(content)
+            self.toolCalls = nil
+            self.toolCallID = nil
         }
 
         /// Multimodal initializer — used by `assembleMessages` / `priorTurns`
@@ -97,6 +117,54 @@ nonisolated struct ConverseRequest: Encodable, Sendable {
         init(role: String, content: Content) {
             self.role = role
             self.content = content
+            self.toolCalls = nil
+            self.toolCallID = nil
+        }
+
+        private init(role: String, content: Content, toolCalls: [ToolCall]?, toolCallID: String?) {
+            self.role = role
+            self.content = content
+            self.toolCalls = toolCalls
+            self.toolCallID = toolCallID
+        }
+
+        /// An assistant turn requesting tool calls. Encodes `content` as null
+        /// (the OpenAI convention for a tool-call turn).
+        static func assistantToolCalls(_ calls: [ToolCall]) -> Message {
+            Message(role: "assistant", content: .text(""), toolCalls: calls, toolCallID: nil)
+        }
+
+        /// A tool-result turn answering the call with id `callID`.
+        static func toolResult(callID: String, content: String) -> Message {
+            Message(role: "tool", content: .text(content), toolCalls: nil, toolCallID: callID)
+        }
+
+        /// The turn's text content, when it is plain text. Tool-call turns
+        /// (null content) and structured `.parts` turns answer nil.
+        var contentText: String? {
+            if case .text(let string) = content { return string }
+            return nil
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case role
+            case content
+            case toolCalls = "tool_calls"
+            case toolCallID = "tool_call_id"
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(role, forKey: .role)
+            if toolCalls != nil {
+                try container.encodeNil(forKey: .content)
+                try container.encode(toolCalls, forKey: .toolCalls)
+            } else {
+                try container.encode(content, forKey: .content)
+            }
+            if let toolCallID {
+                try container.encode(toolCallID, forKey: .toolCallID)
+            }
         }
     }
 
@@ -1382,14 +1450,175 @@ struct ConverseResponse: Decodable, Sendable {
     }
 
     struct Message: Decodable, Sendable {
-        let content: String
+        /// The answer text. Nullable because a tool-call reply carries
+        /// `content: null` plus `tool_calls`; a non-null non-string value is
+        /// a type error and rejects the response.
+        let content: String?
+        /// OpenAI tool-call turns, when the reply requests tools.
+        let toolCalls: [ToolCall]?
+
+        private enum CodingKeys: String, CodingKey {
+            case content
+            case toolCalls = "tool_calls"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            content = try container.decodeIfPresent(String.self, forKey: .content)
+            toolCalls = try container.decodeIfPresent([ToolCall].self, forKey: .toolCalls)
+            // A reply must carry either text or tool calls. `content: null`
+            // with no `tool_calls` is malformed (the null-content fixture);
+            // `content: null` WITH `tool_calls` is the tool-call reply shape.
+            if content == nil && toolCalls == nil {
+                throw DecodingError.dataCorrupted(
+                    DecodingError.Context(
+                        codingPath: decoder.codingPath,
+                        debugDescription: "message must carry either content or tool_calls"
+                    )
+                )
+            }
+        }
     }
 
-    /// Convenience accessor for the only field V1 cares about. Returns
-    /// `nil` when the response has no choices — caller maps that to
+    /// The reply text. `nil` when the response has no choices, or when the
+    /// reply carries only tool calls — caller maps that to
     /// `.remoteAgentInvalidResponse`.
     var firstReplyContent: String? {
         choices.first?.message.content
+    }
+
+    /// The reply's tool calls, when it carries any. `nil` when there are no
+    /// choices; a reply with neither content nor tool calls is invalid.
+    var firstReplyToolCalls: [ToolCall]? {
+        choices.first?.message.toolCalls
+    }
+}
+
+// MARK: - Tool calls (agent-tools lane)
+
+/// One tool call in an assistant reply's `tool_calls` array (OpenAI wire
+/// form: `{"id","type":"function","function":{"name","arguments"}}`).
+/// `arguments` is the engine's JSON as a STRING — it is only parsed when the
+/// call is dispatched, and a malformed arguments blob is a tool error result,
+/// never a crash.
+struct ToolCall: Codable, Sendable, Equatable {
+    let id: String
+    let name: String
+    let arguments: String
+
+    init(id: String, name: String, arguments: String) {
+        self.id = id
+        self.name = name
+        self.arguments = arguments
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case type
+        case function
+    }
+
+    private struct FunctionPayload: Codable {
+        let name: String
+        let arguments: String
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let function = try container.decode(FunctionPayload.self, forKey: .function)
+        id = try container.decode(String.self, forKey: .id)
+        name = function.name
+        arguments = function.arguments
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode("function", forKey: .type)
+        try container.encode(FunctionPayload(name: name, arguments: arguments), forKey: .function)
+    }
+}
+
+/// One tool declaration sent in the request's `tools` array (OpenAI wire
+/// form: `{"type":"function","function":{"name","description","parameters"}}`).
+struct ToolCallSpec: Encodable, Sendable {
+    let name: String
+    let toolDescription: String
+    let parameters: [String: ToolSpecValue]
+
+    init(name: String, toolDescription: String, parameters: [String: ToolSpecValue]) {
+        self.name = name
+        self.toolDescription = toolDescription
+        self.parameters = parameters
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case function
+    }
+
+    private struct FunctionPayload: Encodable {
+        let name: String
+        let description: String
+        let parameters: [String: ToolSpecValue]
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode("function", forKey: .type)
+        try container.encode(
+            FunctionPayload(name: name, description: toolDescription, parameters: parameters),
+            forKey: .function
+        )
+    }
+}
+
+/// A JSON value in a tool declaration's `parameters` schema — enough surface
+/// to describe a JSON-Schema object without pulling in a dependency.
+enum ToolSpecValue: Encodable, Sendable {
+    case string(String)
+    case int(Int)
+    case double(Double)
+    case bool(Bool)
+    case null
+    case array([ToolSpecValue])
+    case object([String: ToolSpecValue])
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .string(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .int(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .double(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .bool(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .null:
+            var container = encoder.singleValueContainer()
+            try container.encodeNil()
+        case .array(let values):
+            var container = encoder.unkeyedContainer()
+            for value in values {
+                try container.encode(value)
+            }
+        case .object(let members):
+            var container = encoder.container(keyedBy: ToolSpecKey.self)
+            for (key, value) in members {
+                try container.encode(value, forKey: ToolSpecKey(stringValue: key))
+            }
+        }
+    }
+
+    private struct ToolSpecKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
     }
 }
 

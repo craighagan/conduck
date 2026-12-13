@@ -53,6 +53,7 @@ final class TempScratchSweeperTests: XCTestCase {
             "watch-stt-audio-ABC.m4a",                   // WatchSTTRequest
             "conduck-download-ABC",                      // BackgroundFileTransfer completed download (no extension)
             "conduck-recorder-ABC.m4a",                  // AudioRecorder (menu-bar dictation + Settings STT tests)
+            "conduck-voicechat-ABC.caf",                 // VoiceConversationController mic capture
             "conduck-imgupload-ABC.png",                 // ComposerAttachmentCoordinator / MessageComposerBar
             "conduck-ftstage-ABC-report.pdf",            // …ftstage leaves append the ORIGINAL filename
             "conduck-share-imgupload-ABC",               // SharedInboxDrainer (share-extension image)

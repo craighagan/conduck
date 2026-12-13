@@ -1055,6 +1055,13 @@ enum Constants {
     /// still computing the reply.
     static let remoteAgentConverseRequestTimeout: TimeInterval = 300
 
+    /// Maximum tool hops per converse turn (agent-tools lane).
+    /// Each hop is a full gateway round-trip: the engine returns
+    /// `tool_calls`, the client executes them locally and re-sends with the
+    /// results appended. The cap bounds a runaway tool loop; a turn that
+    /// exhausts it surfaces the last hop's reply rather than looping.
+    static let kToolsHopsPerTurn = 6
+
     /// Resource-lifetime timeout for the converse hop
     /// (`timeoutIntervalForResource`). Budgets the transfer's own retries
     /// within a single round-trip without resurrecting a session the user has
