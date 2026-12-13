@@ -83,22 +83,26 @@ Key seams (from recon):
 ### Phase 0 — decision record (no code)
 - [x] Draft spec.md delta (tools opt-in, tool lane scope, DDG destination)
       → `docs/agent-tools-spec-delta.md`.
-- [ ] Owner signs off on the boundary change (spec delta §1). Gate before code.
-- [ ] Open issue per CONTRIBUTING.
+- [x] Owner signs off on the boundary change (spec delta §1). Gate before code.
+      (Owner approved in the 2026-12-12 session.)
+- [ ] Open issue per CONTRIBUTING. **Blocked:** issues are disabled on the
+      GitHub repo; the spec delta stands as the discussion record. Re-file if
+      issues are re-enabled.
 
 ### Phase 1 — tool-call loop core  *(critical path; do NOT parallelize)*
-Tests first (`ConduckTests/ToolCall/`, auto-included target, MockURLProtocol):
-- [ ] RED: fixture tool-call reply → loop appends tool result → second hop
+Tests first (`ConduckTests/AgentTool/`, auto-included target, MockURLProtocol):
+- [x] RED: fixture tool-call reply → loop appends tool result → second hop
       returns final text (reuse `Fixtures/converse-response-v1.json` pattern).
-- [ ] RED: null `content` + `tool_calls` decodes; strict-invalid reply still
+- [x] RED: null `content` + `tool_calls` decodes; strict-invalid reply still
       `.remoteAgentInvalidResponse`.
-- [ ] RED: both parsers agree (drift guard).
-- [ ] RED: hop cap enforced; cancellation mid-loop stops; outboxKey stable.
-- [ ] RED: malformed tool arguments (bad JSON, unknown tool, oversized) →
+- [x] RED: both parsers agree (drift guard).
+- [x] RED: hop cap enforced; cancellation mid-loop stops. *(outboxKey stability
+      is a wiring concern — lands with the Phase 5 loop integration, not here.)*
+- [x] RED: malformed tool arguments (bad JSON, unknown tool, oversized) →
       surfaced as tool error result, loop continues, never crashes.
 Then implement: `ToolCall`/`ToolResult` types, encoder/decoder changes,
 loop driver, `ToolRegistry` protocol + empty registry.
-Gate: suite green, `xcodebuild build` for simulator passes.
+Gate: suite green, `xcodebuild build` for simulator passes. **DONE (2026-12-12).**
 
 ### Phase 2 — web_search tool  *(parallelizable after Phase 1)*
 - [ ] RED: DDG HTML/JSON parsing fixtures → ranked results; provider
