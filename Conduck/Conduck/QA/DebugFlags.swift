@@ -50,6 +50,15 @@ enum DebugFlags {
     static let skipOnboarding: Bool =
         ProcessInfo.processInfo.arguments.contains("-ConduckSkipOnboarding")
 
+    /// `-ConduckLocalAgentTools` — force the on-device tool lane ON for QA even
+    /// though `FeatureFlags.localAgentToolsEnabled` ships `false`. Read-only
+    /// override: never writes `UserDefaults`. The tool-lane consumer reads
+    /// `FeatureFlags.localAgentToolsEnabled || DebugFlags.forceLocalAgentTools`
+    /// (see the flag's doc comment), so this lets a Debug build exercise the
+    /// lane without flipping the shipping default.
+    static let forceLocalAgentTools: Bool =
+        ProcessInfo.processInfo.arguments.contains("-ConduckLocalAgentTools")
+
     // `-ConduckUncapCustomGateways` (lift the custom-gateway cap to the
     // badge-palette ceiling) is deliberately NOT declared here: the Watch
     // target compiles `Utilities/Constants.swift` — where the flag gates

@@ -42,4 +42,13 @@ enum FeatureFlags {
     /// backend regardless of this flag; the Settings UI consumes it to surface
     /// the OpenRouter row under the "Hosted models" section.
     static let remoteAgentOpenRouterEnabled = true
+
+    /// Master kill switch for the on-device tool lane (docs/agent-tools-plan.md).
+    /// When `false` (the shipping default) request builders omit the `tools`
+    /// array, responses never carry `tool_calls`, and `ToolLoop` never runs —
+    /// the lane is dark. Phase 5 consumes this beside the QA launch arg
+    /// (`DebugFlags.forceLocalAgentTools`): the effective value is
+    /// `localAgentToolsEnabled || forceLocalAgentTools`, so QA can force the
+    /// lane on in a Debug build while it stays off for shipping.
+    static let localAgentToolsEnabled = false
 }
