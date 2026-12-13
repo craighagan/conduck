@@ -105,42 +105,48 @@ loop driver, `ToolRegistry` protocol + empty registry.
 Gate: suite green, `xcodebuild build` for simulator passes. **DONE (2026-12-12).**
 
 ### Phase 2 — web_search tool  *(parallelizable after Phase 1)*
-- [ ] RED: DDG HTML/JSON parsing fixtures → ranked results; provider
+- [x] RED: DDG HTML/JSON parsing fixtures → ranked results; provider
       protocol; default = DDG without key; Brave/SearXNG slots compile but
       inert without config.
-- [ ] RED: network failure / timeout → tool error result text.
+- [x] RED: network failure / timeout → tool error result text.
 Then implement `Services/WebSearch/`: `WebSearchProvider` protocol,
 `DuckDuckGoProvider` (html.duckduckgo.com endpoint), settings slot for
 alternative provider + optional key.
-Gate: suite green.
+Gate: suite green. **DONE (2026-12-12).**
 
 ### Phase 3 — filesystem tool  *(parallelizable after Phase 1)*
-- [ ] RED: root enforcement — `../` traversal, absolute paths outside roots,
+- [x] RED: root enforcement — `../` traversal, absolute paths outside roots,
       symlink escape → rejected with error result.
-- [ ] RED: read/write/list round-trip inside a temp root; write outside →
+- [x] RED: read/write/list round-trip inside a temp root; write outside →
       rejected; size caps.
 Then implement `Services/FileSystem/`: allowed roots = app container +
 user-picked directories (security-scoped bookmarks, iOS) / user-picked
 folders (macOS); ops list/read/write with caps. No new logging of names.
-Gate: suite green + drift-guard tests pass.
+Gate: suite green + drift-guard tests pass. **DONE (2026-12-12)** — service
++ 7 security tests; user-picked-root wiring lands with the Phase 5 picker.
 
 ### Phase 4 — generate_image tool  *(parallelizable after Phase 1)*
-- [ ] RED: availability gate — tool absent when `ImagePlayground`
+- [x] RED: availability gate — tool absent when `ImagePlayground`
       unavailable (`#if canImport` + iOS 18.2+/macOS 15.2+ check); prompt
       sanitization; output saved to container; attachment follows existing
       inline-copy rules (downsized, metadata stripped).
 - [ ] Generation itself: **manual verification list** (no simulator path) —
-      hand back "what to open and what should be true".
-Gate: suite green.
+      hand back "what to open and what should be true". *(Concrete
+      `ImageGenerating` wiring deferred to Phase 6; the testable seam —
+      `ImageGenerating` protocol, gate, sanitiser, save/error paths — ships
+      now with 7 tests.)*
+Gate: suite green. **SEAM DONE (2026-12-12).**
 
 ### Phase 5 — integration & UI
 - [ ] Per-chat tool toggle (default OFF for hosted lane — hidden; visible
       for custom/gateway engines that declare tools), first-use consent
       sheet per tool, transcript activity rows, settings row.
-- [ ] `FeatureFlags.localAgentToolsEnabled` (pattern: `notesEnabled`);
+- [x] `FeatureFlags.localAgentToolsEnabled` (pattern: `notesEnabled`);
       QA launch-arg flags in `QA/DebugFlags.swift` (two-gate pattern).
+      *(Shipped 2026-12-12; consumed by the Phase 5 wiring below.)*
 - [ ] Ledger instrumentation for hops (Phase 1 rule).
-Gate: full suite + build.
+Gate: full suite + build. *(Flags done; toggle/consent/activity/settings UI +
+ledger wiring remain.)*
 
 ### Phase 6 — hardening & handback
 - [ ] `scripts/` guards pass; full iOS suite green (read the log:
