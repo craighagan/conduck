@@ -6,6 +6,11 @@ are* record: what is committed, what is proven, and exactly what remains.
 
 ## Shipped & committed
 
+Commit `ff509b9` — "Wire agent tool registry into the send path behind the
+feature flag": `RemoteAgentClient.send` gained a `toolRegistry` seam; the pure
+`ToolLoop` runs only when the registry is non-empty, so the flag-off path stays
+byte-identical. See step 1 below.
+
 Commit `98c0d4e` — "Add concrete AgentToolRegistry + gate (agent-tools phase 5)":
 
 - **Concrete `AgentToolRegistry`** (`Services/RemoteAgent/AgentToolRegistry.swift`).
@@ -33,38 +38,49 @@ Commit `98c0d4e` — "Add concrete AgentToolRegistry + gate (agent-tools phase 5
 
 ## What remains (the two big steps)
 
-### 1. Wire the registry into the live send path  *(not started — highest risk)*
+### 1. Wire the registry into the live send path  *(DONE — commit `ff509b9`)*
 
-Nothing invokes `ToolLoop` today: a real chat turn runs **zero** tools.
-`RemoteAgentClient.swift` has no tool seam. This means adding the whole
-tool-call loop to the send path.
+`RemoteAgentClient.send` gained a `toolRegistry: (any ToolRegistry)? = nil`
+seam. An empty registry (the shipping default, flag off) keeps the turn on the
+byte-identical single-hop path; a non-empty registry runs the pure `ToolLoop`
+— execute returned `tool_calls` locally, re-send the history with results
+appended, capped at `Constants.kToolsHopsPerTurn` — through the SAME request
+builder, transport, and error mapping as a single hop. The foreground
+`ConversationView` sends pass `AgentToolRegistry.current()`. Covered by
+`RemoteAgentToolLoopTests` (flag-off wire contract, tool execution with results
+appended, hop cap surfacing as `remoteAgentInvalidResponse`).
 
-- `RemoteAgentClient.send` (line ~215) builds one request → `performRequest` →
-  `decodeReply` and returns `RemoteAgentReply(text:metadata:completedAt:)`.
-- `ConverseRequest` already carries `tools: [ToolCallSpec]?` (omitted when nil),
-  and `ConverseResponse.Message` already decodes `tool_calls`, so the wire
-  contract is in place. `ToolCallSpec` / `ToolCall` / `ToolRegistry` / `ToolLoop`
-  all exist and are unit-tested.
-- The work: when the feature flag is on, build the request with tool specs, wrap
-  the single hop in `ToolLoop.run`, and let the pure loop execute tool calls and
-  re-send. When the flag is off the path must stay byte-identical.
-- **Risk:** this is the app's most delicate network path (cert-pinning, trust
-  evaluation, cancellation, error classification). Do it as a small, reviewable,
-  flag-gated change; prove the disabled path is unchanged; green before moving on.
-
-### 2. UI  *(not started — human-verified)*
+### 2. UI  *(not started — human-verified, no UI test target)*
 
 Per the repo's own convention there is **no UI test target**, so none of this is
-verifiable by a test run — it is a human step.
+verifiable by a test run — it is a human step. Suggested order (each is
+independently shippable; the toggle is the gating piece):
 
-- First-use consent sheet per tool.
-- Transcript activity rows (ephemeral "🔍 searched: …" style).
-- Settings row.
-- Per-chat tool toggle (default OFF for the hosted lane — hidden; visible for
-  custom/gateway engines that declare tools).
+1. **Per-chat tool toggle** — the gate. A per-conversation `toolsEnabled` flag
+   (default OFF; hidden for the hosted lane, visible for custom/gateway engines
+   that declare tools). Until this exists the only switch is the global
+   `AgentToolRegistry.current()`. Home: `Models/ConversationRecord.swift` +
+   `Services/ConversationStore.swift` (persistence) and the composer/toolbar in
+   `Views/Conversation/`.
+2. **Wire the toggle into the send path** — `ConversationDetailViewModel.swift`
+   (~lines 4525 and 5450) currently passes `AgentToolRegistry.current()`
+   unconditionally; make it consult the per-chat flag (and the global
+   `FeatureFlags.localAgentToolsEnabled` / QA override) before building a
+   non-empty registry.
+3. **First-use consent sheet per tool** — a sheet shown before a tool first runs
+   in a chat; persist the per-tool consent decision.
+4. **Transcript activity rows** — ephemeral "🔍 searched: …" style rows in
+   `Views/Conversation/ConversationThreadView.swift` (wire-only; the store stays
+   display-authoritative flat bubbles per the plan).
+5. **Settings row** — an entry under Personal AI settings
+   (`Views/Settings/PersonalAISettingsView.swift`) surfacing the master toggle.
+6. **Ledger instrumentation for hops** — count/record tool hops per the Phase-1
+   ledger rule (same turn, same outboxKey).
 
 ## Verification state
 
 - Functional core: green (39 AgentTool tests; 6886 iOS tests, 0 failures).
-- The flag is no longer dead code (registry + gate exist and are unit-tested),
-  but nothing in the live send path consults it yet.
+- Send path: wired behind the flag (commit `ff509b9`); `RemoteAgentToolLoopTests`
+  prove the flag-off path is unchanged and the flag-on path executes tools.
+- Remaining work is the human-verified UI (step 2 above); nothing there is
+  test-covered by design.
