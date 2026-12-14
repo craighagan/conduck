@@ -91,6 +91,11 @@ struct ConversationRecord: Identifiable, Hashable, Sendable {
     /// silently removed. Per-conversation (= per locked gateway), reversible
     /// ("Try photos again"). Nil (v3 row) == false.
     let hideEarlierPhotos: Bool
+    /// Per-conversation opt-IN for the on-device agent-tools lane
+    /// (docs/agent-tools-plan.md). nil (pre-v4 rows / partial sync) == false —
+    /// tools stay OFF until the user turns them ON for this thread. Persisted
+    /// and CloudKit-synced like every other attention marker above.
+    let toolsEnabled: Bool
 
     // ACCOUNT-WIDE ATTENTION MARKERS — real `Conversation` attributes and real
     // CloudKit fields, mirrored to every device the user owns. Read that against
@@ -168,6 +173,7 @@ struct ConversationRecord: Identifiable, Hashable, Sendable {
         backend: String,
         titleSnippet: String?,
         hideEarlierPhotos: Bool = false,
+        toolsEnabled: Bool = false,
         lastViewedAt: Date? = nil,
         failureSeenAttemptID: UUID? = nil,
         tailProjection: String? = nil,
@@ -184,6 +190,7 @@ struct ConversationRecord: Identifiable, Hashable, Sendable {
         self.projectID = projectID
         self.titleSnippet = titleSnippet
         self.hideEarlierPhotos = hideEarlierPhotos
+        self.toolsEnabled = toolsEnabled
         self.lastViewedAt = lastViewedAt
         self.failureSeenAttemptID = failureSeenAttemptID
         self.tailProjection = tailProjection
@@ -207,6 +214,8 @@ struct ConversationRecord: Identifiable, Hashable, Sendable {
         self.titleSnippet = managedObject.value(forKey: "titleSnippet") as? String
         // Compat flag (v4 model): nil (v3 row / partial sync) == false.
         self.hideEarlierPhotos = ((managedObject.value(forKey: "hideEarlierPhotos") as? NSNumber)?.boolValue) ?? false
+        // Tools opt-IN (v25 model): nil (pre-v25 row / partial sync) == false.
+        self.toolsEnabled = ((managedObject.value(forKey: "toolsEnabled") as? NSNumber)?.boolValue) ?? false
         // Account-wide attention markers (v10 model): nil-tolerant like every
         // field here, and a nil is the ABSENCE of a fact, never a default. A v9
         // row, and a CloudKit row that arrives before these attributes land,
@@ -249,6 +258,7 @@ struct ConversationRecord: Identifiable, Hashable, Sendable {
             backend: backend,
             titleSnippet: titleSnippet,
             hideEarlierPhotos: hideEarlierPhotos,
+            toolsEnabled: toolsEnabled,
             lastViewedAt: lastViewedAt,
             failureSeenAttemptID: failureSeenAttemptID,
             tailProjection: tailProjection,

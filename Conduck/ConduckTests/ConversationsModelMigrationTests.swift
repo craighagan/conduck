@@ -1736,7 +1736,54 @@ final class ConversationsModelMigrationTests: XCTestCase {
     /// The app must open the newest schema. A stale version pointer would
     /// omit project colors, archive dates or material locations. Both divergent
     /// v22 and v23 source models remain available for inferred migration.
-    func testTheCurrentModelVersionIsV24() throws {
+    func testV24StoreMigratesToV25WithNilToolsEnabledColumn() async throws {
+        let v24 = try requiredModel(named: "Conversations 24.mom")
+        let v25 = try requiredModel(named: "Conversations 25.mom")
+        let conversationID = UUID()
+
+        do {
+            let container = try await loadStore(model: v24)
+            let context = container.newBackgroundContext()
+            try await context.perform {
+                let conversation = NSEntityDescription.insertNewObject(
+                    forEntityName: "Conversation", into: context)
+                conversation.setValue(conversationID, forKey: "id")
+                try context.save()
+            }
+            for store in container.persistentStoreCoordinator.persistentStores {
+                try container.persistentStoreCoordinator.remove(store)
+            }
+        }
+
+        let container = try await loadStore(model: v25)
+        let context = container.newBackgroundContext()
+        try await context.perform {
+            let request = NSFetchRequest<NSManagedObject>(entityName: "Conversation")
+            request.predicate = NSPredicate(format: "id == %@", conversationID as CVarArg)
+            request.fetchLimit = 1
+            let conversation = try XCTUnwrap(context.fetch(request).first,
+                                        "the v24 Conversation row must survive migration")
+
+            // The column did not exist in v24. With a "NO" default, Core Data
+            // materialises false onto migrated rows, so existing threads read
+            // tools OFF — never ON-by-default.
+            XCTAssertEqual(conversation.value(forKey: "toolsEnabled") as? Bool, false,
+                           "toolsEnabled must read false on a pre-v25 row")
+            let migrated = ConversationRecord(managedObject: conversation)
+            XCTAssertEqual(migrated.toolsEnabled, false,
+                           "a migrated row must read tools OFF")
+
+            // A fresh row defaults to OFF, and an explicit ON survives.
+            let fresh = NSEntityDescription.insertNewObject(
+                forEntityName: "Conversation", into: context)
+            fresh.setValue(UUID(), forKey: "id")
+            fresh.setValue(true, forKey: "toolsEnabled")
+            try context.save()
+            XCTAssertEqual(ConversationRecord(managedObject: fresh).toolsEnabled, true)
+        }
+    }
+
+    func testTheCurrentModelVersionIsV25() throws {
         let bundles = [Bundle.main, Bundle(for: Self.self)]
         let momd = try XCTUnwrap(
             bundles.compactMap { $0.url(forResource: "Conversations", withExtension: "momd") }.first,
@@ -1744,7 +1791,7 @@ final class ConversationsModelMigrationTests: XCTestCase {
         let plist = try XCTUnwrap(
             NSDictionary(contentsOf: momd.appendingPathComponent("VersionInfo.plist")),
             "a compiled momd always carries VersionInfo.plist")
-        XCTAssertEqual(plist["NSManagedObjectModel_CurrentVersionName"] as? String, "Conversations 24")
+        XCTAssertEqual(plist["NSManagedObjectModel_CurrentVersionName"] as? String, "Conversations 25")
     }
 
     /// THE SOURCE MODEL MUST STAY IN THE BUNDLE. Lightweight migration infers a
@@ -1753,7 +1800,7 @@ final class ConversationsModelMigrationTests: XCTestCase {
     /// left with a file nothing can open — which on this app is the user's whole
     /// conversation history.
     func testEveryShippedModelVersionIsStillInTheBundle() throws {
-        for version in 2...23 {
+        for version in 2...24 {
             _ = try requiredModel(named: "Conversations \(version).mom")
         }
         _ = try requiredModel(named: "Conversations 22 Pro.mom")

@@ -2798,6 +2798,7 @@ actor ConversationStore {
             #endif
 
             let sourceHideEarlierPhotos = source.value(forKey: "hideEarlierPhotos") as? Bool ?? false
+            let sourceToolsEnabled = source.value(forKey: "toolsEnabled") as? Bool ?? false
 
             let msgRequest = NSFetchRequest<NSManagedObject>(entityName: "Message")
             msgRequest.predicate = NSPredicate(format: "conversation.id == %@", id as CVarArg)
@@ -2834,6 +2835,9 @@ actor ConversationStore {
             // flag would replay the exact payload the user suppressed, on the
             // first request, unprompted.
             conversation.setValue(sourceHideEarlierPhotos, forKey: "hideEarlierPhotos")
+            // The tools opt-IN rides the fork too: a duplicated thread keeps
+            // the user's choice rather than silently re-arming it.
+            conversation.setValue(sourceToolsEnabled, forKey: "toolsEnabled")
 
             // Copy turns in order, one millisecond apart, so
             // `createdAt`-ascending render order matches the original.
@@ -4967,6 +4971,26 @@ actor ConversationStore {
             request.fetchLimit = 1
             guard let conversation = (try? context.fetch(request))?.first else { return }
             conversation.setValue(enabled, forKey: "hideEarlierPhotos")
+            try? context.save()
+        }
+        contextLease.finish()
+        await postDidChange()
+    }
+
+    /// Persist the per-conversation on-device tools opt-IN (agent-tools lane).
+    /// The composer toggle writes this BEFORE the next dispatch so the turn the
+    /// user just enabled is the turn that carries tools.
+    func setToolsEnabled(conversationID: UUID, _ enabled: Bool) async {
+        do { try await ensureLoaded() } catch { return }
+        guard let contextLease = try? await newWriteContextLease() else { return }
+        defer { contextLease.finish() }
+        let context = contextLease.context
+        await context.perform { [context] in
+            let request = NSFetchRequest<NSManagedObject>(entityName: "Conversation")
+            request.predicate = NSPredicate(format: "id == %@", conversationID as CVarArg)
+            request.fetchLimit = 1
+            guard let conversation = (try? context.fetch(request))?.first else { return }
+            conversation.setValue(enabled, forKey: "toolsEnabled")
             try? context.save()
         }
         contextLease.finish()

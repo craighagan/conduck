@@ -84,6 +84,14 @@ struct AgentToolRegistry: ToolRegistry {
     static func current() -> ToolRegistry {
         make(enabled: isEnabled, tools: [WebSearchToolAdapter.default])
     }
+
+    /// The registry for the CURRENT configuration AND a per-conversation opt-IN.
+    /// Tools dispatch only when the shipping flag (or QA override) is on AND the
+    /// user has turned tools on for this thread. Otherwise empty, so the turn
+    /// stays on the single-hop path.
+    static func current(toolsEnabled: Bool) -> ToolRegistry {
+        make(enabled: isEnabled && toolsEnabled, tools: [WebSearchToolAdapter.default])
+    }
 }
 
 // MARK: - web_search

@@ -955,6 +955,12 @@ final class ConversationDetailViewModel {
     /// `resendWithoutPhoto` (which persist first, then reload).
     private(set) var hideEarlierPhotos = false
 
+    /// Per-conversation on-device tools opt-IN, mirrored from the persisted row
+    /// (`Conversation.toolsEnabled`) on every reload. The composer toggle binds
+    /// to this; the send path consults it before handing the tool registry to
+    /// the gateway (see `AgentToolRegistry.current(toolsEnabled:)`).
+    private(set) var toolsEnabled = false
+
     /// Drives the "Clone & continue on another gateway" sheet. Hoisted onto the
     /// VM (not view-local @State) so triggers OUTSIDE the thread view — the macOS
     /// title-bar Clone button, the iOS/iPad toolbar Clone button — and the in-thread
@@ -3827,6 +3833,7 @@ final class ConversationDetailViewModel {
         // Compat-mode flag for the persistent banner (one fetch, reused
         // for the backend resolution below).
         hideEarlierPhotos = conversationRecord?.hideEarlierPhotos ?? false
+        toolsEnabled = conversationRecord?.toolsEnabled ?? false
         let rawBackend = conversationRecord?.backend
         if let raw = rawBackend, let ref = RemoteAgentRef(rawString: raw) {
             boundRef = ref
@@ -4527,7 +4534,7 @@ final class ConversationDetailViewModel {
                     outboxKey: outboxKey,
                     // Tool lane (docs/agent-tools-plan.md): empty while the flag
                     // is off, so the turn stays on the single-hop path.
-                    toolRegistry: AgentToolRegistry.current(),
+                    toolRegistry: AgentToolRegistry.current(toolsEnabled: toolsEnabled),
                     transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
                 )
                 // Cooperative-cancel check: a Cancel tapped between the reply
@@ -5452,7 +5459,7 @@ final class ConversationDetailViewModel {
                     outboxKey: outboxKey,
                     // Tool lane (docs/agent-tools-plan.md): empty while the flag
                     // is off, so the turn stays on the single-hop path.
-                    toolRegistry: AgentToolRegistry.current(),
+                    toolRegistry: AgentToolRegistry.current(toolsEnabled: toolsEnabled),
                     transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
                 )
                 // The post-reply cancel race — same rule as the original-send
@@ -5672,6 +5679,13 @@ final class ConversationDetailViewModel {
     /// Reverse compat mode — the banner's "Try photos again" action.
     func disableHideEarlierPhotos() async {
         await ConversationStore.shared.setHideEarlierPhotos(conversationID: conversationID, false)
+        await reload()
+    }
+
+    /// Toggle the per-conversation on-device tools opt-IN. Persists first so the
+    /// next dispatch reads the new value, then reloads so the UI reflects it.
+    func setToolsEnabled(_ enabled: Bool) async {
+        await ConversationStore.shared.setToolsEnabled(conversationID: conversationID, enabled)
         await reload()
     }
 
