@@ -254,12 +254,47 @@ actor RemoteAgentClient {
         // lane-capable dispatch surface passes a key, and one that does not is a
         // bug.
         outboxKey: String? = nil,
+        // The on-device tool lane (docs/agent-tools-plan.md). `nil` or an
+        // empty registry — the shipping default with the flag off — keeps this
+        // turn on the single-hop path below, byte-identical to before the lane
+        // existed; a non-empty registry runs the pure `ToolLoop` instead, which
+        // re-sends the history with tool results appended, up to
+        // `Constants.kToolsHopsPerTurn` hops.
+        toolRegistry: (any ToolRegistry)? = nil,
         transport: Transport
     ) async throws -> RemoteAgentReply {
         await ProSubscriptionStore.shared.awaitInitialAccess()
         guard await isGatewayActive(ref) else {
             throw AppError.invalidRequest(message: GatewayActivationState.inactiveMessage)
         }
+
+        // Tool-loop turn: a tool-capable engine answers with `tool_calls`
+        // instead of text; the pure `ToolLoop` executes them locally and
+        // re-sends. An empty registry (flag off — the shipping default)
+        // never takes this branch, so the single-hop path below stays
+        // byte-identical when the lane is dark.
+        if let registry = toolRegistry, !registry.specs().isEmpty {
+            return try await Self.runToolTurn(
+                url: url,
+                token: token,
+                authScheme: authScheme,
+                model: model,
+                backend: backend,
+                priorTurns: priorTurns,
+                newUserText: newUserText,
+                newUserImageDataURIs: newUserImageDataURIs,
+                newUserTextFileBlocks: newUserTextFileBlocks,
+                newUserServerFileRefs: newUserServerFileRefs,
+                newUserImageFileRefs: newUserImageFileRefs,
+                newUserTextFileServerRefs: newUserTextFileServerRefs,
+                newUserUnavailableFileCount: newUserUnavailableFileCount,
+                fileServerReady: fileServerReady,
+                outboxKey: outboxKey,
+                registry: registry,
+                transport: transport
+            )
+        }
+
         let request = Self.buildRequest(
             url: url,
             token: token,
@@ -534,7 +569,10 @@ actor RemoteAgentClient {
         newUserUnavailableFileCount: Int = 0,
         fileServerReady: Bool = false,
         // The folder this dispatch names for its reply's files — see `send`.
-        outboxKey: String? = nil
+        outboxKey: String? = nil,
+        // Optional tool declarations for the request body — nil omits the
+        // key entirely (the golden `{messages, stream[, model]}` body).
+        tools: [ToolCallSpec]? = nil
     ) -> URLRequest {
         // `URL.appending(path:)` (iOS 16+) preserves the user's optional
         // trailing slash and avoids URLComponents round-trip surprises.
@@ -565,7 +603,8 @@ actor RemoteAgentClient {
                 outboxKey: outboxKey
             ),
             stream: false,
-            model: model
+            model: model,
+            tools: tools
         )
 
         // `ConverseRequest` is pure value-data (`String` + `Bool` — no
@@ -578,6 +617,122 @@ actor RemoteAgentClient {
         request.httpBody = try! JSONEncoder().encode(body)
 
         return request
+    }
+
+    // MARK: - Tool loop (the ONE re-send loop)
+
+    /// Run a tool-capable turn: the pure `ToolLoop` drives re-sends with
+    /// tool results appended (wire-only — never written to the store),
+    /// each hop going through the SAME request builder, transport, and
+    /// error mapping as a single-hop send. Returns the first final-text
+    /// hop. Throws `RemoteAgentSendFailure` like the single-hop path; a
+    /// hop limit surfaces as `.remoteAgentInvalidResponse` — the model
+    /// never converged, which is a response-side fact, not a delivery one.
+    static func runToolTurn(
+        url: URL,
+        token: String,
+        authScheme: RemoteAgentAuthScheme,
+        model: String?,
+        backend: RemoteAgentBackend,
+        priorTurns: [ConverseRequest.Message],
+        newUserText: String,
+        newUserImageDataURIs: [String],
+        newUserTextFileBlocks: [(filename: String, text: String)],
+        newUserServerFileRefs: [(originalName: String, storedKey: String)],
+        newUserImageFileRefs: [(storedKey: String, filename: String)],
+        newUserTextFileServerRefs: [(originalName: String, storedKey: String)],
+        newUserUnavailableFileCount: Int,
+        fileServerReady: Bool,
+        outboxKey: String?,
+        registry: any ToolRegistry,
+        transport: Transport
+    ) async throws -> RemoteAgentReply {
+        let messages = Self.assembleMessages(
+            priorTurns: priorTurns,
+            newUserText: newUserText,
+            newUserImageDataURIs: newUserImageDataURIs,
+            newUserTextFileBlocks: newUserTextFileBlocks,
+            newUserServerFileRefs: newUserServerFileRefs,
+            newUserImageFileRefs: newUserImageFileRefs,
+            newUserTextFileServerRefs: newUserTextFileServerRefs,
+            newUserUnavailableFileCount: newUserUnavailableFileCount,
+            fileServerReady: fileServerReady,
+            outboxKey: outboxKey
+        )
+        var lastMetadata: GatewayResponseMetadata?
+#if DEBUG
+        let diagStart = Date()
+#endif
+        do {
+            let final = try await ToolLoop.run(
+                initialMessages: messages,
+                registry: registry
+            ) { hopMessages in
+                let request = Self.buildRequest(
+                    url: url,
+                    token: token,
+                    authScheme: authScheme,
+                    model: model,
+                    priorTurns: hopMessages,
+                    newUserText: "",
+                    outboxKey: outboxKey,
+                    tools: registry.specs()
+                )
+                let (data, response) = try await Self.performRequest(request, transport: transport)
+                lastMetadata = GatewayResponseMetadata.parse(data)
+                guard let http = response as? HTTPURLResponse else {
+                    throw AppError.remoteAgentInvalidResponse
+                }
+                if let classified = Self.classifyBodyError(status: http.statusCode, body: data) {
+                    throw classified
+                }
+                if let mapped = backend.statusMap.map(http.statusCode) {
+                    throw mapped
+                }
+                let decoded: ConverseResponse
+                do {
+                    decoded = try JSONDecoder().decode(ConverseResponse.self, from: data)
+                } catch {
+                    throw AppError.remoteAgentInvalidResponse
+                }
+                if let content = decoded.firstReplyContent {
+                    return ToolCallLoopHop(content: content, toolCalls: [])
+                }
+                guard let calls = decoded.firstReplyToolCalls, !calls.isEmpty else {
+                    throw AppError.remoteAgentInvalidResponse
+                }
+                return ToolCallLoopHop(content: nil, toolCalls: calls)
+            }
+            #if DEBUG
+            RemoteAgentDiagnostics.log.log(
+                "done(fg): elapsed=\(String(format: "%.1f", Date().timeIntervalSince(diagStart)), privacy: .public)s respBytes=\(0, privacy: .public)"
+            )
+            #endif
+            return RemoteAgentReply(
+                text: final.content ?? "",
+                metadata: lastMetadata,
+                completedAt: Date()
+            )
+        } catch {
+            if error is CancellationError { throw error }
+            #if DEBUG
+            RemoteAgentDiagnostics.log.log(
+                "fail(fg): stage=tools \(RemoteAgentDiagnostics.outcomeToken(for: error), privacy: .public)"
+            )
+            #endif
+            let appError: AppError
+            if error is ToolLoopError {
+                appError = .remoteAgentInvalidResponse
+            } else {
+                appError = error.unwrappedAppError ?? .remoteAgentUnreachable
+            }
+            throw RemoteAgentSendFailure(
+                appError: appError,
+                wireCode: error.unwrappedWireCode,
+                metadata: nil,
+                completedAt: Date()
+            )
+        }
     }
 
     // MARK: - Foreground pinning session (the ONE recipe)

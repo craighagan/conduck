@@ -4525,6 +4525,9 @@ final class ConversationDetailViewModel {
                     newUserTextFileServerRefs: newUserTextFileServerRefs,
                     fileServerReady: dispatchFileLane != nil,
                     outboxKey: outboxKey,
+                    // Tool lane (docs/agent-tools-plan.md): empty while the flag
+                    // is off, so the turn stays on the single-hop path.
+                    toolRegistry: AgentToolRegistry.current(),
                     transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
                 )
                 // Cooperative-cancel check: a Cancel tapped between the reply
@@ -5447,6 +5450,9 @@ final class ConversationDetailViewModel {
                     newUserUnavailableFileCount: unavailableFileCount,
                     fileServerReady: readyOutputLane != nil,
                     outboxKey: outboxKey,
+                    // Tool lane (docs/agent-tools-plan.md): empty while the flag
+                    // is off, so the turn stays on the single-hop path.
+                    toolRegistry: AgentToolRegistry.current(),
                     transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
                 )
                 // The post-reply cancel race — same rule as the original-send
