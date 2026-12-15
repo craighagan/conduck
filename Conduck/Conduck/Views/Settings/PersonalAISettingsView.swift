@@ -47,6 +47,11 @@ struct PersonalAISettingsView: View {
     /// Drives all pushes (the default chooser + a gateway config detail).
     @State private var route: PersonalAIRoute?
 
+    /// Mirror of the device-local agent-tools master switch
+    /// (docs/agent-tools-plan.md). Seeded from the actor in `.task`; written
+    /// local-first on toggle.
+    @State private var agentToolsEnabled = true
+
     /// The guided-setup presentation is HOISTED to the settings container
     /// (`SettingsView` on iPhone, `IpadSettingsView` on iPad), which attaches the
     /// `.fullScreenCover` to its NavigationStack ROOT. A cover attached to THIS
@@ -72,6 +77,7 @@ struct PersonalAISettingsView: View {
                 selfHostedGatewaySection
                 hostedModelSection
                 customGatewaySection
+                agentToolsSection
             }
         }
         .gatewayPlanSheets(viewModel: viewModel, flow: planFlow) {
@@ -79,6 +85,9 @@ struct PersonalAISettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .task {
+            agentToolsEnabled = await SettingsManager.shared.getAgentToolsMasterEnabled()
+        }
         .navigationTitle(Text(LocalizedStringResource(
             "settings.remoteAgent.section.title",
             defaultValue: "Personal AI"
@@ -287,6 +296,31 @@ struct PersonalAISettingsView: View {
             Text(GatewayGroupCopy.customHeader)
         } footer: {
             Text(GatewayGroupCopy.customFooter)
+        }
+    }
+
+    /// "Agent tools" master switch (docs/agent-tools-plan.md): lets the user allow
+    /// the on-device tools lane engine-wide. Each conversation still opts in
+    /// individually, and the build-time kill switch still applies. Hidden while the
+    /// lane is dark at build time, so shipping builds never show a dead switch.
+    @ViewBuilder
+    private var agentToolsSection: some View {
+        if AgentToolRegistry.isEnabled {
+            Section {
+                Toggle(isOn: Binding(
+                    get: { agentToolsEnabled },
+                    set: { newValue in
+                        agentToolsEnabled = newValue
+                        Task { await SettingsManager.shared.setAgentToolsMasterEnabled(newValue) }
+                    }
+                )) {
+                    Text(LocalizedStringResource("settings.agentTools.toggle", defaultValue: "Allow agent tools", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle))
+                }
+            } header: {
+                Text(LocalizedStringResource("settings.agentTools.header", defaultValue: "Agent tools", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle))
+            } footer: {
+                Text(LocalizedStringResource("settings.agentTools.footer", defaultValue: "Lets a capable engine use on-device tools during a conversation. Each chat still chooses whether to enable them.", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle))
+            }
         }
     }
 

@@ -218,6 +218,7 @@ struct ConversationThreadView: View {
         #endif
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
+                toolActivityBanner
                 if let notice = workCaptureNotice {
                     workCaptureBanner(notice)
                 }
@@ -250,6 +251,28 @@ struct ConversationThreadView: View {
             guard workbenchDestinationIsActive else { return }
             guard let code = note.userInfo?[SpokenReplyVoiceRefusal.errorCodeKey] as? Int else { return }
             voiceRefusal = AppError.from(errorCode: code, message: nil)
+        }
+        .alert(
+            LocalizedStringResource("toolConsent.title", defaultValue: "Allow agent tools?", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle),
+            isPresented: Binding(
+                get: { viewModel.showToolConsentPrompt },
+                set: { viewModel.showToolConsentPrompt = $0 }
+            )
+        ) {
+            Button(LocalizedStringResource("toolConsent.allow", defaultValue: "Allow", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle)) {
+                for tool in viewModel.pendingConsentToolNames {
+                    ToolConsentStore.grant(tool)
+                }
+                viewModel.showToolConsentPrompt = false
+            }
+            Button(LocalizedStringResource("common.cancel", defaultValue: "Cancel", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle), role: .cancel) {
+                viewModel.showToolConsentPrompt = false
+            }
+        } message: {
+            Text(LocalizedStringResource(
+                "toolConsent.message",
+                defaultValue: "This engine wants to use on-device tools during this conversation. Each chat still chooses whether to enable them.",
+                locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle))
         }
         .sheet(isPresented: activeGatewaySheet) {
             gatewayLockSheet
@@ -1057,6 +1080,24 @@ struct ConversationThreadView: View {
     private var shouldShowSendErrorBanner: Bool {
         guard let id = viewModel.sendErrorMessageID else { return true }
         return !visibleUserRowIDs.contains(id)
+    }
+
+    /// Transient on-device tool activity (wire-only — never persisted).
+    /// Shows the most recent execution while its turn is in flight; a small
+    /// capsule pinned above the transcript. Cleared when the next turn starts
+    /// (see `ConversationDetailViewModel.toolActivityLines`).
+    private var toolActivityBanner: some View {
+        Group {
+            if let activity = viewModel.toolActivityLines.last {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                    Text("\(activity.toolName): \(activity.detail)")
+                }
+                .font(.caption)
+                .padding(.vertical, 6).padding(.horizontal, 12)
+                .background(.thinMaterial, in: Capsule())
+            }
+        }
     }
 
     /// Compat-mode banner — persistent while `hideEarlierPhotos` is on,

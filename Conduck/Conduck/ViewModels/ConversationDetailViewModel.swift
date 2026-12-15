@@ -961,6 +961,36 @@ final class ConversationDetailViewModel {
     /// the gateway (see `AgentToolRegistry.current(toolsEnabled:)`).
     private(set) var toolsEnabled = false
 
+    /// Ephemeral on-device tool activity lines for the transcript (wire-only —
+    /// never persisted). Appended by the reporting registry during an in-flight
+    /// turn; cleared when a new turn starts.
+    var toolActivityLines: [ToolActivity] = []
+
+    /// Whether the first-use consent sheet for the pending tool set is up.
+    var showToolConsentPrompt = false
+
+    /// Tool names awaiting consent when the prompt is raised.
+    var pendingConsentToolNames: [String] = []
+
+    /// Resolves the on-device tools registry for one dispatch. Applies the
+    /// per-thread opt-IN (`toolsEnabled`), the user's first-use consent, and an
+    /// activity reporter. Returns an EMPTY registry when the lane is dark or the
+    /// user has not yet consented — the turn then stays on the single-hop path —
+    /// and raises the consent prompt when tools are enabled but unconsented.
+    func resolveToolRegistry() -> any ToolRegistry {
+        let inner = AgentToolRegistry.current(toolsEnabled: toolsEnabled)
+        guard toolsEnabled else { return inner }
+        let toolNames = inner.specs().map { $0.name }
+        guard !ToolConsentStore.areAllConsented(toolNames) else {
+            return ActivityReportingToolRegistry(inner: inner) { [weak self] activity in
+                Task { @MainActor in self?.toolActivityLines.append(activity) }
+            }
+        }
+        pendingConsentToolNames = toolNames
+        showToolConsentPrompt = true
+        return EmptyToolRegistry()
+    }
+
     /// Drives the "Clone & continue on another gateway" sheet. Hoisted onto the
     /// VM (not view-local @State) so triggers OUTSIDE the thread view — the macOS
     /// title-bar Clone button, the iOS/iPad toolbar Clone button — and the in-thread
@@ -4106,6 +4136,7 @@ final class ConversationDetailViewModel {
         surfacesInPopover: Bool = false
     ) async {
         clearSendError()
+        toolActivityLines = []
 
         #if os(macOS)
         // One in-flight turn per VM on macOS: a 2nd concurrent send would
@@ -4534,7 +4565,7 @@ final class ConversationDetailViewModel {
                     outboxKey: outboxKey,
                     // Tool lane (docs/agent-tools-plan.md): empty while the flag
                     // is off, so the turn stays on the single-hop path.
-                    toolRegistry: AgentToolRegistry.current(toolsEnabled: toolsEnabled),
+                    toolRegistry: resolveToolRegistry(),
                     transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
                 )
                 // Cooperative-cancel check: a Cancel tapped between the reply
@@ -5459,7 +5490,7 @@ final class ConversationDetailViewModel {
                     outboxKey: outboxKey,
                     // Tool lane (docs/agent-tools-plan.md): empty while the flag
                     // is off, so the turn stays on the single-hop path.
-                    toolRegistry: AgentToolRegistry.current(toolsEnabled: toolsEnabled),
+                    toolRegistry: resolveToolRegistry(),
                     transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
                 )
                 // The post-reply cancel race — same rule as the original-send

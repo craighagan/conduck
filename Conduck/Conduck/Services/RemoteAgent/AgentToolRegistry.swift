@@ -86,11 +86,14 @@ struct AgentToolRegistry: ToolRegistry {
     }
 
     /// The registry for the CURRENT configuration AND a per-conversation opt-IN.
-    /// Tools dispatch only when the shipping flag (or QA override) is on AND the
-    /// user has turned tools on for this thread. Otherwise empty, so the turn
-    /// stays on the single-hop path.
+    /// Tools dispatch only when the shipping flag (or QA override) is on, the
+    /// user's agent-tools master preference is on, AND the user has turned tools
+    /// on for this thread. Otherwise empty, so the turn stays on the single-hop
+    /// path.
     static func current(toolsEnabled: Bool) -> ToolRegistry {
-        make(enabled: isEnabled && toolsEnabled, tools: [WebSearchToolAdapter.default])
+        let masterEnabled = SettingsManager.agentToolsMasterEnabled()
+        return make(enabled: isEnabled && masterEnabled && toolsEnabled,
+                    tools: [WebSearchToolAdapter.default])
     }
 }
 
@@ -236,5 +239,75 @@ struct GenerateImageToolAdapter: AgentTool {
             }
         }
         return "request failed."
+    }
+}
+
+
+// MARK: - Tool activity (transcript rows)
+
+/// One ephemeral tool execution, surfaced in the transcript as an activity row
+/// while its turn is in flight. Wire-only — never persisted to the conversation
+/// store (docs/agent-tools-plan.md): tool turns are display-transient.
+struct ToolActivity: Identifiable, Sendable {
+    let id = UUID()
+    let toolName: String
+    /// A short human-readable detail (e.g. the search query). Rendered in the
+    /// transcript only; never logged (LoggingPrivacyDriftGuard precedent).
+    let detail: String
+}
+
+/// Wraps a registry and reports each execution to the UI before delegating to
+/// the wrapped registry. Pure observation — all real work happens in `inner`.
+struct ActivityReportingToolRegistry: ToolRegistry {
+    let inner: any ToolRegistry
+    let onActivity: @Sendable (ToolActivity) -> Void
+
+    func specs() -> [ToolCallSpec] { inner.specs() }
+
+    func execute(_ call: ToolCall) async -> ToolResult {
+        onActivity(ToolActivity(toolName: call.name, detail: Self.detail(for: call)))
+        return await inner.execute(call)
+    }
+
+    /// A short human-readable detail for the activity row, pulled from the call
+    /// arguments. Best-effort; empty when the arguments are absent or malformed.
+    static func detail(for call: ToolCall) -> String {
+        guard let data = call.arguments.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return ""
+        }
+        if let query = object["query"] as? String { return query }
+        if let path = object["path"] as? String { return path }
+        if let prompt = object["prompt"] as? String { return prompt }
+        return ""
+    }
+}
+
+// MARK: - Tool consent (first-use opt-in)
+
+/// Remembers which on-device tools the user has consented to. First use of a
+/// tool requires consent (docs/agent-tools-plan.md); the grant is then kept.
+/// Device-local (UserDefaults), NOT CloudKit-synced — consent is per-device.
+enum ToolConsentStore {
+    private static let defaultsKey = "agentToolConsentedTools"
+
+    private static var defaults: UserDefaults { .standard }
+
+    /// True when `tool` has been consented to.
+    static func isConsented(_ tool: String) -> Bool {
+        Set(defaults.stringArray(forKey: defaultsKey) ?? []).contains(tool)
+    }
+
+    /// Remember that `tool` has been consented to.
+    static func grant(_ tool: String) {
+        var set = Set(defaults.stringArray(forKey: defaultsKey) ?? [])
+        set.insert(tool)
+        defaults.set(Array(set), forKey: defaultsKey)
+    }
+
+    /// True when every tool in `tools` has been consented to (vacuously true
+    /// for an empty list).
+    static func areAllConsented(_ tools: [String]) -> Bool {
+        tools.allSatisfy { isConsented($0) }
     }
 }

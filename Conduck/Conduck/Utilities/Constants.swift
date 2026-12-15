@@ -334,6 +334,15 @@ enum Constants {
     /// UserDefaults, NOT iCloud KVS (per-machine choice, like `showDockIconKey`).
     static let speakQuickLaneRepliesKey = "speakQuickLaneReplies"
 
+    /// Global, device-local master switch for the on-device agent-tools lane
+    /// (docs/agent-tools-plan.md). Distinct from `FeatureFlags.localAgentToolsEnabled`
+    /// (the shipping build-time kill switch) and from a conversation's own
+    /// `toolsEnabled` opt-IN: this is the user's "let the engine use local tools
+    /// at all" preference, surfaced in Personal AI settings. Default ON so that —
+    /// when the build-time lane is lit (QA / a deliberate flag flip) — tools are
+    /// available and each thread still opts in individually.
+    static let agentToolsMasterEnabledKey = "agentToolsMasterEnabled"
+
     /// macOS-only: the menu-bar popover's input mode (`MenuBarInputMode` raw
     /// string — `voice` auto-records on summon, `text` shows a focused text
     /// field). Device-local (App Groups UserDefaults, NOT iCloud KVS — which

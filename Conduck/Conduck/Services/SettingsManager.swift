@@ -418,6 +418,34 @@ actor SettingsManager {
         postSettingsDidChangeRemotely()
     }
 
+    // MARK: - Agent tools (on-device tool lane, device-local)
+
+    /// Whether the user lets the on-device agent-tools lane run at all
+    /// (docs/agent-tools-plan.md). Default ON. Composed with the build-time
+    /// `FeatureFlags.localAgentToolsEnabled` kill switch and the per-conversation
+    /// `toolsEnabled` opt-IN at the send path, so a thread only carries tools when
+    /// all three agree.
+    func getAgentToolsMasterEnabled() -> Bool {
+        (defaults.object(forKey: Constants.agentToolsMasterEnabledKey) as? Bool) ?? true
+    }
+
+    /// Persist the agent-tools master switch. App Groups only (see
+    /// `getAgentToolsMasterEnabled`). Posts `.settingsDidChangeRemotely`.
+    func setAgentToolsMasterEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Constants.agentToolsMasterEnabledKey)
+        postSettingsDidChangeRemotely()
+    }
+
+    /// NONISOLATED synchronous read of the agent-tools master switch, for
+    /// callers that build the tool registry off the main actor without an
+    /// async hop. Defaults to ON when unset. Mirrors
+    /// `speakReplyOnNotificationOpenAtTap`.
+    nonisolated static func agentToolsMasterEnabled(
+        defaults: any DefaultsStore = SettingsDependencies.processDefault.defaults
+    ) -> Bool {
+        (defaults.object(forKey: Constants.agentToolsMasterEnabledKey) as? Bool) ?? true
+    }
+
     // MARK: - Menu-bar input mode (macOS, device-local)
 
     /// macOS menu-bar popover input mode: `.voice` (default) auto-records on
