@@ -260,13 +260,10 @@ struct ConversationThreadView: View {
             )
         ) {
             Button(LocalizedStringResource("toolConsent.allow", defaultValue: "Allow", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle)) {
-                for tool in viewModel.pendingConsentToolNames {
-                    ToolConsentStore.grant(tool)
-                }
-                viewModel.showToolConsentPrompt = false
+                Task { await viewModel.completeToolConsent(allowed: true) }
             }
             Button(LocalizedStringResource("common.cancel", defaultValue: "Cancel", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle), role: .cancel) {
-                viewModel.showToolConsentPrompt = false
+                Task { await viewModel.completeToolConsent(allowed: false) }
             }
         } message: {
             Text(LocalizedStringResource(
@@ -472,21 +469,18 @@ struct ConversationThreadView: View {
                 }
             }
             // Per-chat opt-in for the on-device agent-tools lane
-            // (docs/agent-tools-plan.md). The send path also gates on the
-            // shipping flag (`AgentToolRegistry.current(toolsEnabled:)`), so
-            // this is a safe no-op when the lane is dark. Hidden on an empty
-            // thread, matching Copy.
-            if !viewModel.messages.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(action: { Task { await viewModel.setToolsEnabled(!viewModel.toolsEnabled) } }) {
-                        Image(systemName: "sparkles")
-                    }
-                    .foregroundStyle(viewModel.toolsEnabled ? Color.accentColor : Color.secondary)
-                    .accessibilityLabel(Text(viewModel.toolsEnabled
-                        ? LocalizedStringResource("thread.tools.on", defaultValue: "Agent tools on", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle)
-                        : LocalizedStringResource("thread.tools.off", defaultValue: "Agent tools off", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle)))
-                    .accessibilityIdentifier("toolbar.agentTools")
+            // (docs/agent-tools-plan.md). Shown on every chat, including an
+            // empty one, so the first message can use tools. Turning it on asks
+            // for consent first. The send path also gates on the shipping flag.
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: { Task { await viewModel.requestToolsEnabled(!viewModel.toolsEnabled) } }) {
+                    Image(systemName: "sparkles")
                 }
+                .foregroundStyle(viewModel.toolsEnabled ? Color.accentColor : Color.secondary)
+                .accessibilityLabel(Text(viewModel.toolsEnabled
+                    ? LocalizedStringResource("thread.tools.on", defaultValue: "Agent tools on", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle)
+                    : LocalizedStringResource("thread.tools.off", defaultValue: "Agent tools off", locale: AppLocalization.locale, bundle: AppLocalization.resourceBundle)))
+                .accessibilityIdentifier("toolbar.agentTools")
             }
             #if os(iOS)
             // In-chat voice conversation entry. A distinct control from the

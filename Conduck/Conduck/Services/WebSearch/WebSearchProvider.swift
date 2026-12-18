@@ -155,11 +155,14 @@ struct DuckDuckGoWebSearchProvider: WebSearchProvider {
         return output
     }
 
+    /// Decodes the named entities DuckDuckGo emits. Order matters: `&amp;` is
+    /// decoded LAST so `&amp;lt;` becomes the literal text `&lt;`, not `<`.
     private static func decodeEntities(_ string: String) -> String {
+        let ordered: [(String, String)] = [
+            ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&"),
+        ]
         var result = string
-        for (entity, replacement) in [
-            "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'",
-        ] {
+        for (entity, replacement) in ordered {
             result = result.replacingOccurrences(of: entity, with: replacement)
         }
         return result

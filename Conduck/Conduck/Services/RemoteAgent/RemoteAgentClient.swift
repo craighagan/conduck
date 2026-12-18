@@ -695,13 +695,16 @@ actor RemoteAgentClient {
                 } catch {
                     throw AppError.remoteAgentInvalidResponse
                 }
-                if let content = decoded.firstReplyContent {
-                    return ToolCallLoopHop(content: content, toolCalls: [])
+                // Tool calls win over text. Some engines send a lead-in sentence
+                // alongside `tool_calls`; treating that text as the final answer
+                // would drop the calls and the model would never see a result.
+                if let calls = decoded.firstReplyToolCalls, !calls.isEmpty {
+                    return ToolCallLoopHop(content: nil, toolCalls: calls)
                 }
-                guard let calls = decoded.firstReplyToolCalls, !calls.isEmpty else {
+                guard let content = decoded.firstReplyContent else {
                     throw AppError.remoteAgentInvalidResponse
                 }
-                return ToolCallLoopHop(content: nil, toolCalls: calls)
+                return ToolCallLoopHop(content: content, toolCalls: [])
             }
             #if DEBUG
             RemoteAgentDiagnostics.log.log(

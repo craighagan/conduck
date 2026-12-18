@@ -961,6 +961,9 @@ final class ConversationDetailViewModel {
     /// the gateway (see `AgentToolRegistry.current(toolsEnabled:)`).
     private(set) var toolsEnabled = false
 
+    /// The foreground tool turn on iPhone/iPad, held so Cancel can stop it.
+    private var iosForegroundToolTask: Task<Void, Never>?
+
     /// Ephemeral on-device tool activity lines for the transcript (wire-only —
     /// never persisted). Appended by the reporting registry during an in-flight
     /// turn; cleared when a new turn starts.
@@ -972,12 +975,49 @@ final class ConversationDetailViewModel {
     /// Tool names awaiting consent when the prompt is raised.
     var pendingConsentToolNames: [String] = []
 
+    /// True when the consent prompt was raised by turning tools ON, so Allow
+    /// should also turn them on for this chat.
+    private(set) var pendingToolsEnableOnConsent = false
+
+    /// The sparkle toggle. Turning tools on asks for consent first, so the
+    /// first message in a chat already carries tools.
+    func requestToolsEnabled(_ enabled: Bool) async {
+        guard enabled else {
+            await setToolsEnabled(false)
+            return
+        }
+        let names = AgentToolRegistry.current(toolsEnabled: true).specs().map { $0.name }
+        guard !ToolConsentStore.areAllConsented(names) else {
+            await setToolsEnabled(true)
+            return
+        }
+        pendingConsentToolNames = names
+        pendingToolsEnableOnConsent = true
+        showToolConsentPrompt = true
+    }
+
+    /// Answer the consent prompt. Allow records consent and, when the prompt
+    /// came from the toggle, turns tools on. Cancel changes nothing.
+    func completeToolConsent(allowed: Bool) async {
+        let enable = pendingToolsEnableOnConsent
+        pendingToolsEnableOnConsent = false
+        showToolConsentPrompt = false
+        guard allowed else { return }
+        for tool in pendingConsentToolNames {
+            ToolConsentStore.grant(tool)
+        }
+        if enable {
+            await setToolsEnabled(true)
+        }
+    }
+
     /// Resolves the on-device tools registry for one dispatch. Applies the
     /// per-thread opt-IN (`toolsEnabled`), the user's first-use consent, and an
     /// activity reporter. Returns an EMPTY registry when the lane is dark or the
     /// user has not yet consented — the turn then stays on the single-hop path —
     /// and raises the consent prompt when tools are enabled but unconsented.
-    func resolveToolRegistry() -> any ToolRegistry {
+    func resolveToolRegistry(ref: RemoteAgentRef) -> any ToolRegistry {
+        guard AgentToolRegistry.supportsLocalTools(ref) else { return EmptyToolRegistry() }
         let inner = AgentToolRegistry.current(toolsEnabled: toolsEnabled)
         guard toolsEnabled else { return inner }
         let toolNames = inner.specs().map { $0.name }
@@ -4565,7 +4605,7 @@ final class ConversationDetailViewModel {
                     outboxKey: outboxKey,
                     // Tool lane (docs/agent-tools-plan.md): empty while the flag
                     // is off, so the turn stays on the single-hop path.
-                    toolRegistry: resolveToolRegistry(),
+                    toolRegistry: resolveToolRegistry(ref: snapshot.ref),
                     transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
                 )
                 // Cooperative-cancel check: a Cancel tapped between the reply
@@ -4653,6 +4693,29 @@ final class ConversationDetailViewModel {
             endInFlight()
         }
 
+        // A turn with local tools needs the tool loop, which only the foreground
+        // client runs. The background path is one hop, so it is skipped here.
+        let toolRegistry = resolveToolRegistry(ref: snapshot.ref)
+        if !toolRegistry.specs().isEmpty {
+            await runForegroundToolTurn(
+                snapshot: snapshot,
+                token: token,
+                text: text,
+                priorTurns: priorTurns,
+                newUserImageDataURIs: newUserImageDataURIs,
+                newUserTextFileBlocks: newUserTextFileBlocks,
+                newUserServerFileRefs: newUserServerFileRefs,
+                newUserImageFileRefs: newUserImageFileRefs,
+                newUserTextFileServerRefs: newUserTextFileServerRefs,
+                newUserUnavailableFileCount: 0,
+                fileServerReady: dispatchFileLane != nil,
+                userMessageID: userMessageID,
+                registry: toolRegistry,
+                requestHadHistoryImages: requestHadHistoryImages
+            )
+            return
+        }
+
         do {
             _ = try await BackgroundRemoteAgent.shared.send(
                 backend: snapshot.backend,
@@ -4710,6 +4773,94 @@ final class ConversationDetailViewModel {
             await recordSendFailure(error, userMessageID: userMessageID, requestHadHistoryImages: requestHadHistoryImages)
         }
         #endif
+    }
+
+    /// A turn that advertises local tools, on iPhone and iPad. The background
+    /// path is one hop with no tool loop, so the turn runs on the foreground
+    /// client, which does run it. Success lands through the store's
+    /// `completeAgentTurn`, the same write the background delegate makes.
+    /// Failures go through `recordSendFailure`. Cancel stops the task.
+    /// Not carried over from the macOS foreground path: the popover and speech
+    /// effects (macOS-only), the output-folder mint, and the gateway attempt
+    /// ledger row. Tool turns on iOS therefore have no attempt row yet.
+    private func runForegroundToolTurn(
+        snapshot: SettingsManager.RemoteAgentSnapshot,
+        token: String,
+        text: String,
+        priorTurns: [ConverseRequest.Message],
+        newUserImageDataURIs: [String],
+        newUserTextFileBlocks: [(filename: String, text: String)],
+        newUserServerFileRefs: [(originalName: String, storedKey: String)],
+        newUserImageFileRefs: [(storedKey: String, filename: String)],
+        newUserTextFileServerRefs: [(originalName: String, storedKey: String)],
+        newUserUnavailableFileCount: Int,
+        fileServerReady: Bool,
+        userMessageID: UUID,
+        registry: any ToolRegistry,
+        requestHadHistoryImages: Bool
+    ) async {
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let (pinnedSession, trustEvaluator) = RemoteAgentClient.makePinnedForegroundSession(
+                    pinnedFingerprintHex: RemoteAgentTrustEvaluator.storedConversePin(for: snapshot.ref)
+                )
+                defer { pinnedSession.invalidateAndCancel() }
+                let dispatchChatSignature = await SettingsManager.shared.gatewayChatSuccessSignature(
+                    for: snapshot.ref,
+                    url: snapshot.url,
+                    authScheme: snapshot.authScheme,
+                    model: snapshot.model
+                )
+                let reply = try await RemoteAgentClient.shared.send(
+                    backend: snapshot.backend,
+                    ref: snapshot.ref,
+                    url: snapshot.url,
+                    token: token,
+                    authScheme: snapshot.authScheme,
+                    model: snapshot.model,
+                    priorTurns: priorTurns,
+                    newUserText: text,
+                    newUserImageDataURIs: newUserImageDataURIs,
+                    newUserTextFileBlocks: newUserTextFileBlocks,
+                    newUserServerFileRefs: newUserServerFileRefs,
+                    newUserImageFileRefs: newUserImageFileRefs,
+                    newUserTextFileServerRefs: newUserTextFileServerRefs,
+                    newUserUnavailableFileCount: newUserUnavailableFileCount,
+                    fileServerReady: fileServerReady,
+                    outboxKey: nil,
+                    toolRegistry: registry,
+                    transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
+                )
+                try Task.checkCancellation()
+                _ = try await ConversationStore.shared.completeAgentTurn(
+                    userMessageID: userMessageID,
+                    userStatus: "sent",
+                    agentText: reply.text,
+                    conversationID: self.conversationID,
+                    sourceDevice: SourceDevice.current
+                )
+                await SettingsManager.shared.recordGatewayChatSuccess(
+                    for: snapshot.ref,
+                    dispatchSignature: dispatchChatSignature
+                )
+                self.quickStampMessageIDs.remove(userMessageID)
+                await self.reload()
+            } catch is CancellationError {
+                // A cancel is not a gateway verdict: flip status only, as the
+                // macOS foreground path does.
+                await ConversationStore.shared.markPendingUserTurn(messageID: userMessageID, to: "failed")
+            } catch {
+                await self.recordSendFailure(
+                    error,
+                    userMessageID: userMessageID,
+                    requestHadHistoryImages: requestHadHistoryImages
+                )
+            }
+        }
+        iosForegroundToolTask = task
+        await task.value
+        iosForegroundToolTask = nil
     }
 
     /// Start the full send in a retained task, but return to the composer as
@@ -5490,7 +5641,7 @@ final class ConversationDetailViewModel {
                     outboxKey: outboxKey,
                     // Tool lane (docs/agent-tools-plan.md): empty while the flag
                     // is off, so the turn stays on the single-hop path.
-                    toolRegistry: resolveToolRegistry(),
+                    toolRegistry: resolveToolRegistry(ref: snapshot.ref),
                     transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
                 )
                 // The post-reply cancel race — same rule as the original-send
@@ -5560,6 +5711,28 @@ final class ConversationDetailViewModel {
         defer {
             isAwaitingReply = false
             endInFlight()
+        }
+
+        // Tool turns run on the foreground client; see the send twin above.
+        let toolRegistry = resolveToolRegistry(ref: snapshot.ref)
+        if !toolRegistry.specs().isEmpty {
+            await runForegroundToolTurn(
+                snapshot: snapshot,
+                token: token,
+                text: text,
+                priorTurns: priorTurns,
+                newUserImageDataURIs: newUserImageDataURIs,
+                newUserTextFileBlocks: newUserTextFileBlocks,
+                newUserServerFileRefs: serverRefs,
+                newUserImageFileRefs: newUserImageFileRefs,
+                newUserTextFileServerRefs: newUserTextFileServerRefs,
+                newUserUnavailableFileCount: unavailableFileCount,
+                fileServerReady: readyOutputLane != nil,
+                userMessageID: userMessageID,
+                registry: toolRegistry,
+                requestHadHistoryImages: requestHadHistoryImages
+            )
+            return
         }
         do {
             _ = try await BackgroundRemoteAgent.shared.send(
@@ -5766,6 +5939,7 @@ final class ConversationDetailViewModel {
         // when the session data task is torn down.
         inFlightTask?.cancel()
         #else
+        iosForegroundToolTask?.cancel()
         if let inFlightUserMessageID {
             BackgroundRemoteAgent.shared.cancel(userMessageID: inFlightUserMessageID)
         } else {

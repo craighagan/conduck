@@ -50,12 +50,13 @@ enum DebugFlags {
     static let skipOnboarding: Bool =
         ProcessInfo.processInfo.arguments.contains("-ConduckSkipOnboarding")
 
-    /// `-ConduckLocalAgentTools` — force the on-device tool lane ON for QA even
-    /// though `FeatureFlags.localAgentToolsEnabled` ships `false`. Read-only
-    /// override: never writes `UserDefaults`. The tool-lane consumer reads
+    /// `-ConduckLocalAgentTools` — force the on-device tool lane ON for QA.
+    /// `FeatureFlags.localAgentToolsEnabled` now ships `true`, so this arg is
+    /// only meaningful if that flag is flipped back off; it re-enables the lane
+    /// in a Debug build without touching shipping. Read-only override: never
+    /// writes `UserDefaults`. The tool-lane consumer reads
     /// `FeatureFlags.localAgentToolsEnabled || DebugFlags.forceLocalAgentTools`
-    /// (see the flag's doc comment), so this lets a Debug build exercise the
-    /// lane without flipping the shipping default.
+    /// (see the flag's doc comment).
     static let forceLocalAgentTools: Bool =
         ProcessInfo.processInfo.arguments.contains("-ConduckLocalAgentTools")
 

@@ -44,6 +44,13 @@ final class WebSearchToolTests: XCTestCase {
         XCTAssertEqual(DuckDuckGoWebSearchProvider.decodeRedirect(href), "https://example.test/page")
     }
 
+    func testAmpersandEntityIsDecodedOnceOnly() {
+        // `&amp;lt;` is the text "&lt;" and must not decode further to "<".
+        let html = #"<a class="result__a" href="https://x.test">Tom &amp;lt; Jerry</a>"#
+        let results = DuckDuckGoWebSearchProvider.parse(Data(html.utf8))
+        XCTAssertEqual(results.first?.title, "Tom &lt; Jerry")
+    }
+
     // MARK: - Provider selection
 
     func testDefaultProviderIsDuckDuckGoWithoutAKey() {

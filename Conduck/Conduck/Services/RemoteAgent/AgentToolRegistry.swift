@@ -95,6 +95,14 @@ struct AgentToolRegistry: ToolRegistry {
         return make(enabled: isEnabled && masterEnabled && toolsEnabled,
                     tools: [WebSearchToolAdapter.default])
     }
+
+    /// Whether a gateway may receive local tools at all. Only self-hosted
+    /// engines (OpenClaw, Hermes, and custom endpoints) qualify. The hosted
+    /// OpenRouter lane stays chat-only (docs/agent-tools-plan.md).
+    static func supportsLocalTools(_ ref: RemoteAgentRef) -> Bool {
+        guard case .builtin(let backend) = ref else { return true }
+        return RemoteAgentBackendRegistry.lookup(id: backend).category == .selfHostedAgent
+    }
 }
 
 // MARK: - web_search

@@ -96,6 +96,30 @@ final class RemoteAgentToolLoopTests: XCTestCase {
         XCTAssertNil(json["tools"], "disabled lane must not advertise tools")
     }
 
+    func testToolCallsWinWhenReplyAlsoCarriesLeadInText() async throws {
+        // The shape a real local engine returns: a lead-in sentence in `content`
+        // alongside `tool_calls`. The calls must run, not the sentence.
+        var bodies: [Data] = []
+        let leadInPayload = #"{"choices":[{"message":{"content":"I'll search for that now.","tool_calls":[{"id":"call_1","type":"function","function":{"name":"alpha","arguments":"{}"}}]}}]}"#
+        let textPayload = #"{"choices":[{"message":{"content":"final answer"}}]}"#
+
+        MockURLProtocol.requestHandler = { request in
+            bodies.append(self.readBody(request))
+            return self.ok(bodies.count == 1 ? leadInPayload : textPayload)
+        }
+
+        let reply = try await RemoteAgentClient(isGatewayActive: { _ in true }).send(
+            backend: .openclaw, ref: .builtin(.openclaw),
+            url: baseURL, token: token,
+            newUserText: "hello", fileServerReady: false,
+            toolRegistry: AgentToolRegistry(tools: [StubTool(name: "alpha", content: "stub output")]),
+            transport: .unevaluated(session: session)
+        )
+
+        XCTAssertEqual(reply.text, "final answer")
+        XCTAssertEqual(bodies.count, 2, "the lead-in reply must not end the turn; the tool must run")
+    }
+
     // MARK: - Tool lane: execute calls, re-send, answer with text
 
     func testToolLoopExecutesCallsAndResendsWithResultsAppended() async throws {

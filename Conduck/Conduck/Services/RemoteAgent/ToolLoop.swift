@@ -127,12 +127,17 @@ enum ToolLoop {
     }
 
     /// Bound the result and reject control/bidi characters (Cc + Cf — bidi
-    /// overrides included) that could make rendered tool output lie.
+    /// overrides included) that could make rendered tool output lie. Line
+    /// breaks and tabs are allowed: multi-line tool output (a numbered search
+    /// list, a file body) is the normal case, and they cannot disguise text.
     private static func sanitize(_ raw: String) -> String {
         guard raw.utf8.count <= maxToolResultUTF8 else {
             return "Tool output rejected: unsupported characters."
         }
-        let rejected = raw.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+        let rejected = raw.unicodeScalars.contains { scalar in
+            if scalar == "\n" || scalar == "\r" || scalar == "\t" { return false }
+            return CharacterSet.controlCharacters.contains(scalar)
+        }
         return rejected ? "Tool output rejected: unsupported characters." : raw
     }
 

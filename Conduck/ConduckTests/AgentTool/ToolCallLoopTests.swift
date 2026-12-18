@@ -338,7 +338,46 @@ final class ToolCallLoopTests: XCTestCase {
         XCTAssertEqual(toolTurn.contentText, "Tool output rejected: unsupported characters.")
     }
 
-    // MARK: - Fixtures
+    func testMultiLineToolOutputPassesThroughUnchanged() async throws {
+        // A numbered search list is multi-line. Newlines and tabs are normal
+        // text, not control abuse, so they must reach the model intact.
+        let listing = "1. One\n   https://one.test\n\tsnippet"
+        let registry = StubRegistry(knownTools: ["echo"], resultContent: listing)
+        let hop = ScriptedHop(replies: [
+            ToolCallLoopHop(content: nil, toolCalls: [ToolCall(id: "c1", name: "echo", arguments: "{}")]),
+            ToolCallLoopHop(content: "done", toolCalls: []),
+        ])
+
+        _ = try await ToolLoop.run(
+            initialMessages: [ConverseRequest.Message(role: "user", content: "go")],
+            registry: registry
+        ) { messages in
+            try await hop(messages)
+        }
+
+        let toolTurn = try XCTUnwrap(hop.requests[1].last)
+        XCTAssertEqual(toolTurn.contentText, listing)
+    }
+
+    func testOtherControlCharactersStillRejectedAlongsideLineBreaks() async throws {
+        // A NUL next to a newline is still rejected; allowing line breaks does
+        // not open a hole for other control characters.
+        let registry = StubRegistry(knownTools: ["echo"], resultContent: "ok\nbad\u{0000}")
+        let hop = ScriptedHop(replies: [
+            ToolCallLoopHop(content: nil, toolCalls: [ToolCall(id: "c1", name: "echo", arguments: "{}")]),
+            ToolCallLoopHop(content: "done", toolCalls: []),
+        ])
+
+        _ = try await ToolLoop.run(
+            initialMessages: [ConverseRequest.Message(role: "user", content: "go")],
+            registry: registry
+        ) { messages in
+            try await hop(messages)
+        }
+
+        let toolTurn = try XCTUnwrap(hop.requests[1].last)
+        XCTAssertEqual(toolTurn.contentText, "Tool output rejected: unsupported characters.")
+    }
 
     private final class StubRegistry: @unchecked Sendable, ToolRegistry {
         var knownTools: [String] = []

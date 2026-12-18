@@ -1068,7 +1068,8 @@ enum Constants {
     /// Each hop is a full gateway round-trip: the engine returns
     /// `tool_calls`, the client executes them locally and re-sends with the
     /// results appended. The cap bounds a runaway tool loop; a turn that
-    /// exhausts it surfaces the last hop's reply rather than looping.
+    /// exhausts it throws `ToolLoopError.hopLimitExceeded`, which the send path
+    /// maps to an invalid-response failure. It does not return the last reply.
     static let kToolsHopsPerTurn = 6
 
     /// Resource-lifetime timeout for the converse hop

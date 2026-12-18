@@ -51,4 +51,14 @@ final class AgentToolRegistryTests: XCTestCase {
         let result = await registry.execute(call("alpha"))
         XCTAssertEqual(result.content, "A")
     }
+
+    func testHostedOpenRouterLaneNeverGetsLocalTools() {
+        XCTAssertFalse(AgentToolRegistry.supportsLocalTools(.builtin(.openrouter)))
+    }
+
+    func testSelfHostedGatewaysMayReceiveLocalTools() {
+        XCTAssertTrue(AgentToolRegistry.supportsLocalTools(.builtin(.openclaw)))
+        XCTAssertTrue(AgentToolRegistry.supportsLocalTools(.builtin(.hermes)))
+        XCTAssertTrue(AgentToolRegistry.supportsLocalTools(.custom(UUID())))
+    }
 }
