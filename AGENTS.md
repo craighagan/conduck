@@ -31,6 +31,15 @@ and those are the copy of record.
    file carries, the logging rule, and the two prohibitions on adding to the
    documents above.
 
+5. [`docs/next-steps.md`](docs/next-steps.md) — what is in flight and what is
+   outstanding (currently the on-device agent tools lane). Check it before
+   starting work so you do not redo or contradict something half-finished, and
+   delete items from it as you finish them. It is a task list, not a design
+   document: decisions still belong in `spec.md`. It is written as a runbook:
+   do its tasks in order, follow its "Rules for every task", and use each
+   task's Verify and Stop-and-report sections. Tasks it marks as needing the
+   owner are not yours to start.
+
 Then read the file you are about to change, and its tests. **Every source file
 opens with a header comment** saying what it is for and, where the design is not
 self-evident, why it is that way — the constraint being worked around, the
