@@ -1,14 +1,15 @@
 # Agent tools — hand-off
 
-**Status:** Step 1 (send-path wiring) is committed and green. Step 2 (UI) is
-not started. Anchor plan: `docs/agent-tools-plan.md`; status record:
+**Status:** Steps 1 and 2 are committed and green; the lane is enabled by
+default (master switch ON, per-chat opt-in OFF, consent per tool). Anchor plan: `docs/agent-tools-plan.md`; status record:
 `docs/agent-tools-status.md`.
 
 ## Bottom line
 
-The tool lane is **wired and tested but gated off by default**. Shipping builds
-keep it dark (`FeatureFlags.localAgentToolsEnabled = false`). There is **no
-user-facing toggle yet** — that is the remaining UI work.
+The tool lane is **wired, tested, and now enabled by default**
+(`FeatureFlags.localAgentToolsEnabled = true`, owner-directed). User-facing
+gates remain: the settings master switch (default ON), the per-chat opt-in
+(default OFF), and first-use consent per tool.
 
 ## What is committed
 
@@ -32,28 +33,18 @@ request builder/transport/error mapping. Foreground sends pass
 `FeatureFlags.localAgentToolsEnabled || DebugFlags.forceLocalAgentTools`, so a
 Debug build lights the lane without flipping the shipping default.
 
-**Shipping path:** flip `FeatureFlags.localAgentToolsEnabled = true` — a
-deliberate, reviewed change.
+**Shipping path:** DONE — `FeatureFlags.localAgentToolsEnabled = true` was
+flipped by owner direction (2026-12-14). Flip it back to `false` to dark the
+lane without touching any consumer.
 
 **What runs when on:** only `web_search`. `AgentToolRegistry.current()`
 registers `[WebSearchToolAdapter.default]`. The `file_system` and
 `generate_image` adapters exist in the same file but are **not** wired into
 `current()`.
 
-## What's left (Step 2 — UI, human-verified)
+## What's left
 
-No UI test target by convention, so none of this is test-verifiable. Suggested
-order (toggle first — it's the gate):
-
-1. **Per-chat tool toggle** — `toolsEnabled` on `ConversationRecord` +
-   `ConversationStore`, surfaced in the composer/toolbar. Default OFF; hidden
-   for the hosted lane.
-2. **Wire it into the send path** — `ConversationDetailViewModel.swift`
-   (~4525, ~5450) currently passes `AgentToolRegistry.current()`
-   unconditionally; consult the per-chat flag + `FeatureFlags.localAgentToolsEnabled` first.
-3. **First-use consent sheet** per tool, persisted.
-4. **Transcript activity rows** — ephemeral "🔍 searched: …" in
-   `ConversationThreadView.swift`.
-5. **Settings row** under Personal AI
-   (`Views/Settings/PersonalAISettingsView.swift`) surfacing the master toggle.
-6. **Ledger instrumentation** for hops.
+1. **Ledger instrumentation** for hops (Step 2 UI items 1–5 are committed:
+   `cbb78c1` and `caef224`). No UI test target by convention, so the UI itself
+   is human-verified — see `docs/qa/agent-tools-verification.md` once written
+   (Task 4 of `docs/next-steps.md`).

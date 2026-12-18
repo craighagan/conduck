@@ -1,6 +1,6 @@
 # In-chat voice conversation — scope, review, plan
 
-Status: **scoped + panel-reviewed; implementation starting.**
+Status: **scoped + panel-reviewed; implementation started — session/barge-in/sheet UI landed in commit 818371e.**
 Date: 2026-10-05. Branch: `main`.
 
 ## Goal

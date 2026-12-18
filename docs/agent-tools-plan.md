@@ -138,9 +138,10 @@ Gate: suite green + drift-guard tests pass. **DONE (2026-12-12)** — service
 Gate: suite green. **SEAM DONE (2026-12-12).**
 
 ### Phase 5 — integration & UI
-- [ ] Per-chat tool toggle (default OFF for hosted lane — hidden; visible
+- [x] Per-chat tool toggle (default OFF for hosted lane — hidden; visible
       for custom/gateway engines that declare tools), first-use consent
       sheet per tool, transcript activity rows, settings row.
+      *(Done 2026-12-14 in cbb78c1 and caef224.)*
 - [x] `FeatureFlags.localAgentToolsEnabled` (pattern: `notesEnabled`);
       QA launch-arg flags in `QA/DebugFlags.swift` (two-gate pattern).
       *(Shipped 2026-12-12; consumed by the Phase 5 wiring below.)*

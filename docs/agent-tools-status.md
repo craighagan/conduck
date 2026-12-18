@@ -1,6 +1,6 @@
 # Agent tools — implementation status
 
-Snapshot: **2026-12-13**. Anchor plan is `docs/agent-tools-plan.md` (read that
+Snapshot: **2026-12-18**. Anchor plan is `docs/agent-tools-plan.md` (read that
 first for the design and the phase gates). This file is the *where-we-actually-
 are* record: what is committed, what is proven, and exactly what remains.
 
@@ -28,6 +28,11 @@ Commit `98c0d4e` — "Add concrete AgentToolRegistry + gate (agent-tools phase 5
   **39 green**. Full iOS suite **6886 tests, 0 failures** (13 skipped),
   `** TEST SUCCEEDED **`.
 
+Commits `cbb78c1` (per-chat `toolsEnabled` toggle, Core Data model 25) and
+`caef224` (master switch, first-use consent, transcript activity row, settings
+row) landed the UI; `a85c047` puts foreground tool turns on iPhone/iPad and
+flips `FeatureFlags.localAgentToolsEnabled` to true by owner direction.
+
 ## What the three tools are
 
 | Tool | Backing | Notes |
@@ -36,7 +41,7 @@ Commit `98c0d4e` — "Add concrete AgentToolRegistry + gate (agent-tools phase 5
 | `file_system` | `Services/FileSystem/` allow-list | list/read/write inside allowed roots only; traversal/symlink-escape rejected. |
 | `generate_image` | `ImageGenerating` seam → Apple Intelligence | Availability gate + sanitiser + save/error paths ship with tests; concrete `ImagePlayground` wiring deferred. |
 
-## What remains (the two big steps)
+## What remains (one step left)
 
 ### 1. Wire the registry into the live send path  *(DONE — commit `ff509b9`)*
 
@@ -50,37 +55,23 @@ builder, transport, and error mapping as a single hop. The foreground
 `RemoteAgentToolLoopTests` (flag-off wire contract, tool execution with results
 appended, hop cap surfacing as `remoteAgentInvalidResponse`).
 
-### 2. UI  *(not started — human-verified, no UI test target)*
+### 2. UI  *(done except ledger instrumentation — commits `cbb78c1` and `caef224`)*
 
-Per the repo's own convention there is **no UI test target**, so none of this is
-verifiable by a test run — it is a human step. Suggested order (each is
-independently shippable; the toggle is the gating piece):
+Items 1–5 are committed: per-chat `toolsEnabled` toggle (hidden for the hosted
+lane), toggle wired into the send path behind the master flag, first-use
+consent sheet, transcript activity rows, and the Personal AI settings row.
+What is still open (`docs/next-steps.md` Tasks 3–5):
 
-1. **Per-chat tool toggle** — the gate. A per-conversation `toolsEnabled` flag
-   (default OFF; hidden for the hosted lane, visible for custom/gateway engines
-   that declare tools). Until this exists the only switch is the global
-   `AgentToolRegistry.current()`. Home: `Models/ConversationRecord.swift` +
-   `Services/ConversationStore.swift` (persistence) and the composer/toolbar in
-   `Views/Conversation/`.
-2. **Wire the toggle into the send path** — `ConversationDetailViewModel.swift`
-   (~lines 4525 and 5450) currently passes `AgentToolRegistry.current()`
-   unconditionally; make it consult the per-chat flag (and the global
-   `FeatureFlags.localAgentToolsEnabled` / QA override) before building a
-   non-empty registry.
-3. **First-use consent sheet per tool** — a sheet shown before a tool first runs
-   in a chat; persist the per-tool consent decision.
-4. **Transcript activity rows** — ephemeral "🔍 searched: …" style rows in
-   `Views/Conversation/ConversationThreadView.swift` (wire-only; the store stays
-   display-authoritative flat bubbles per the plan).
-5. **Settings row** — an entry under Personal AI settings
-   (`Views/Settings/PersonalAISettingsView.swift`) surfacing the master toggle.
-6. **Ledger instrumentation for hops** — count/record tool hops per the Phase-1
-   ledger rule (same turn, same outboxKey).
+- **Task 3 — ledger instrumentation for tool hops** (the Phase-1 rule: same
+  turn, same outboxKey, one content-free record however many hops).
+- **Task 4 — human verification checklist** (no UI test target by decision).
+- **Task 5 — owner decisions** (spec-delta merge, push, CHANGELOG, etc.).
 
 ## Verification state
 
-- Functional core: green (39 AgentTool tests; 6886 iOS tests, 0 failures).
+- Functional core: green (full iOS suite **6896 tests, 0 failures**, 13 skipped,
+  `** TEST SUCCEEDED **`, 2026-12-18 — covers everything committed above).
 - Send path: wired behind the flag (commit `ff509b9`); `RemoteAgentToolLoopTests`
   prove the flag-off path is unchanged and the flag-on path executes tools.
-- Remaining work is the human-verified UI (step 2 above); nothing there is
-  test-covered by design.
+- Remaining work is ledger instrumentation (Task 3) and the human-verified
+  checklist (Task 4); the UI itself has no test target by decision.
