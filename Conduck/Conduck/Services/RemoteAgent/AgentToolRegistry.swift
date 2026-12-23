@@ -82,7 +82,14 @@ struct AgentToolRegistry: ToolRegistry {
 
     /// The registry for the CURRENT configuration: empty unless the lane is on.
     static func current() -> ToolRegistry {
-        make(enabled: isEnabled, tools: [WebSearchToolAdapter.default])
+        make(enabled: isEnabled, tools: defaultTools())
+    }
+
+    /// The tools the lane ships with. `file_system` reaches only the app
+    /// container; user-picked folders arrive with the security-scoped bookmark
+    /// picker (not built yet — see docs/agent-tools-spec-delta.md).
+    static func defaultTools() -> [AgentTool] {
+        [WebSearchToolAdapter.default, FileSystemToolAdapter.default]
     }
 
     /// The registry for the CURRENT configuration AND a per-conversation opt-IN.
@@ -93,7 +100,7 @@ struct AgentToolRegistry: ToolRegistry {
     static func current(toolsEnabled: Bool) -> ToolRegistry {
         let masterEnabled = SettingsManager.agentToolsMasterEnabled()
         return make(enabled: isEnabled && masterEnabled && toolsEnabled,
-                    tools: [WebSearchToolAdapter.default])
+                    tools: defaultTools())
     }
 
     /// Whether a gateway may receive local tools at all. Only self-hosted
@@ -142,6 +149,13 @@ struct FileSystemToolAdapter: AgentTool {
 
     init(fileSystem: FileSystemTool) {
         self.fileSystem = fileSystem
+    }
+
+    /// The shipping scope: the app container only. User-picked folders join
+    /// these roots when the bookmark picker lands.
+    static var `default`: FileSystemToolAdapter {
+        let container = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        return FileSystemToolAdapter(fileSystem: FileSystemTool(roots: [container]))
     }
 
     var spec: ToolCallSpec {

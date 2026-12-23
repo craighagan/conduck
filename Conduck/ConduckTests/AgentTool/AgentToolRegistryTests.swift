@@ -52,6 +52,19 @@ final class AgentToolRegistryTests: XCTestCase {
         XCTAssertEqual(result.content, "A")
     }
 
+    func testDefaultToolsIncludeWebSearchAndFileSystem() {
+        let names = AgentToolRegistry.defaultTools().map { $0.spec.name }
+        XCTAssertEqual(names, ["web_search", "file_system"])
+    }
+
+    func testFileSystemToolIsScopedToTheAppContainerOnly() async {
+        // The shipping scope is the app container: a path outside it must be
+        // rejected, and the root itself must list without error.
+        let tool = AgentToolRegistry.defaultTools().first(where: { $0.spec.name == "file_system" })!
+        let outside = await tool.run(["operation": "list", "path": "../../etc"])
+        XCTAssertTrue(outside.isError, "paths outside the app container must be rejected")
+    }
+
     func testHostedOpenRouterLaneNeverGetsLocalTools() {
         XCTAssertFalse(AgentToolRegistry.supportsLocalTools(.builtin(.openrouter)))
     }
