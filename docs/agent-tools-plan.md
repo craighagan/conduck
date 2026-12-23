@@ -145,7 +145,8 @@ Gate: suite green. **SEAM DONE (2026-12-12).**
 - [x] `FeatureFlags.localAgentToolsEnabled` (pattern: `notesEnabled`);
       QA launch-arg flags in `QA/DebugFlags.swift` (two-gate pattern).
       *(Shipped 2026-12-12; consumed by the Phase 5 wiring below.)*
-- [ ] Ledger instrumentation for hops (Phase 1 rule).
+- [x] Ledger instrumentation for hops (Phase 1 rule).
+      *(Done 2026-12-23 in 0ef9ad5.)*
 Gate: full suite + build. *(Flags done; toggle/consent/activity/settings UI +
 ledger wiring remain.)*
 
