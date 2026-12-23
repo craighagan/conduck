@@ -4711,6 +4711,7 @@ final class ConversationDetailViewModel {
                 fileServerReady: dispatchFileLane != nil,
                 userMessageID: userMessageID,
                 registry: toolRegistry,
+                inputMode: modality.inputMode,
                 requestHadHistoryImages: requestHadHistoryImages
             )
             return
@@ -4781,8 +4782,7 @@ final class ConversationDetailViewModel {
     /// `completeAgentTurn`, the same write the background delegate makes.
     /// Failures go through `recordSendFailure`. Cancel stops the task.
     /// Not carried over from the macOS foreground path: the popover and speech
-    /// effects (macOS-only), the output-folder mint, and the gateway attempt
-    /// ledger row. Tool turns on iOS therefore have no attempt row yet.
+    /// effects (macOS-only) and the output-folder mint.
     private func runForegroundToolTurn(
         snapshot: SettingsManager.RemoteAgentSnapshot,
         token: String,
@@ -4797,55 +4797,49 @@ final class ConversationDetailViewModel {
         fileServerReady: Bool,
         userMessageID: UUID,
         registry: any ToolRegistry,
+        inputMode: GatewayInputMode,
         requestHadHistoryImages: Bool
     ) async {
         let task = Task { [weak self] in
             guard let self else { return }
             do {
-                let (pinnedSession, trustEvaluator) = RemoteAgentClient.makePinnedForegroundSession(
-                    pinnedFingerprintHex: RemoteAgentTrustEvaluator.storedConversePin(for: snapshot.ref)
-                )
-                defer { pinnedSession.invalidateAndCancel() }
-                let dispatchChatSignature = await SettingsManager.shared.gatewayChatSuccessSignature(
-                    for: snapshot.ref,
-                    url: snapshot.url,
-                    authScheme: snapshot.authScheme,
-                    model: snapshot.model
-                )
-                let reply = try await RemoteAgentClient.shared.send(
-                    backend: snapshot.backend,
-                    ref: snapshot.ref,
-                    url: snapshot.url,
-                    token: token,
-                    authScheme: snapshot.authScheme,
-                    model: snapshot.model,
-                    priorTurns: priorTurns,
-                    newUserText: text,
-                    newUserImageDataURIs: newUserImageDataURIs,
-                    newUserTextFileBlocks: newUserTextFileBlocks,
-                    newUserServerFileRefs: newUserServerFileRefs,
-                    newUserImageFileRefs: newUserImageFileRefs,
-                    newUserTextFileServerRefs: newUserTextFileServerRefs,
-                    newUserUnavailableFileCount: newUserUnavailableFileCount,
-                    fileServerReady: fileServerReady,
-                    outboxKey: nil,
-                    toolRegistry: registry,
-                    transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
-                )
-                try Task.checkCancellation()
-                _ = try await ConversationStore.shared.completeAgentTurn(
-                    userMessageID: userMessageID,
-                    userStatus: "sent",
-                    agentText: reply.text,
-                    conversationID: self.conversationID,
-                    sourceDevice: SourceDevice.current
-                )
-                await SettingsManager.shared.recordGatewayChatSuccess(
-                    for: snapshot.ref,
-                    dispatchSignature: dispatchChatSignature
-                )
-                self.quickStampMessageIDs.remove(userMessageID)
-                await self.reload()
+                // THE MEASUREMENT BOUNDARY for a tool turn (docs/agent-tools-spec-delta.md
+                // §3): one dispatch, ONE content-free row — opened before the first hop,
+                // closed once after the loop ends. Hops are not retries, so the loop's
+                // later dispatches never touch the ledger. This lane has no background
+                // delegate behind it, so this branch owns the row's terminal state.
+                try await Self.runToolTurnWithinAttemptRow(
+                    draft: GatewayAttemptDraft(
+                        attemptID: UUID(),
+                        conversationID: self.conversationID,
+                        userMessageID: userMessageID,
+                        gatewayRef: snapshot.ref.rawString,
+                        origin: .app,
+                        inputMode: inputMode,
+                        requestedModel: snapshot.model,
+                        deviceClass: SourceDevice.current,
+                        currentTurnInlineImageCount: newUserImageDataURIs.count,
+                        priorTurnInlineImageCount: 0,
+                        currentTurnInlineTextFileCount: newUserTextFileBlocks.count,
+                        priorTurnInlineTextFileCount: 0
+                    )
+                ) {
+                    try await self.sendForegroundToolTurn(
+                        snapshot: snapshot,
+                        token: token,
+                        text: text,
+                        priorTurns: priorTurns,
+                        newUserImageDataURIs: newUserImageDataURIs,
+                        newUserTextFileBlocks: newUserTextFileBlocks,
+                        newUserServerFileRefs: newUserServerFileRefs,
+                        newUserImageFileRefs: newUserImageFileRefs,
+                        newUserTextFileServerRefs: newUserTextFileServerRefs,
+                        newUserUnavailableFileCount: newUserUnavailableFileCount,
+                        fileServerReady: fileServerReady,
+                        userMessageID: userMessageID,
+                        registry: registry
+                    )
+                }
             } catch is CancellationError {
                 // A cancel is not a gateway verdict: flip status only, as the
                 // macOS foreground path does.
@@ -4861,6 +4855,71 @@ final class ConversationDetailViewModel {
         iosForegroundToolTask = task
         await task.value
         iosForegroundToolTask = nil
+    }
+
+    /// Send the tool turn and land its reply. Throws into the ledger arm of
+    /// `runForegroundToolTurn`: the attempt row is closed (success/cancel/fail)
+    /// there, so this function owns only the wire + store writes.
+    private func sendForegroundToolTurn(
+        snapshot: SettingsManager.RemoteAgentSnapshot,
+        token: String,
+        text: String,
+        priorTurns: [ConverseRequest.Message],
+        newUserImageDataURIs: [String],
+        newUserTextFileBlocks: [(filename: String, text: String)],
+        newUserServerFileRefs: [(originalName: String, storedKey: String)],
+        newUserImageFileRefs: [(storedKey: String, filename: String)],
+        newUserTextFileServerRefs: [(originalName: String, storedKey: String)],
+        newUserUnavailableFileCount: Int,
+        fileServerReady: Bool,
+        userMessageID: UUID,
+        registry: any ToolRegistry
+    ) async throws -> RemoteAgentReply {
+        let (pinnedSession, trustEvaluator) = RemoteAgentClient.makePinnedForegroundSession(
+            pinnedFingerprintHex: RemoteAgentTrustEvaluator.storedConversePin(for: snapshot.ref)
+        )
+        defer { pinnedSession.invalidateAndCancel() }
+        let dispatchChatSignature = await SettingsManager.shared.gatewayChatSuccessSignature(
+            for: snapshot.ref,
+            url: snapshot.url,
+            authScheme: snapshot.authScheme,
+            model: snapshot.model
+        )
+        let reply = try await RemoteAgentClient.shared.send(
+            backend: snapshot.backend,
+            ref: snapshot.ref,
+            url: snapshot.url,
+            token: token,
+            authScheme: snapshot.authScheme,
+            model: snapshot.model,
+            priorTurns: priorTurns,
+            newUserText: text,
+            newUserImageDataURIs: newUserImageDataURIs,
+            newUserTextFileBlocks: newUserTextFileBlocks,
+            newUserServerFileRefs: newUserServerFileRefs,
+            newUserImageFileRefs: newUserImageFileRefs,
+            newUserTextFileServerRefs: newUserTextFileServerRefs,
+            newUserUnavailableFileCount: newUserUnavailableFileCount,
+            fileServerReady: fileServerReady,
+            outboxKey: nil,
+            toolRegistry: registry,
+            transport: .pinned(session: pinnedSession, evaluator: trustEvaluator)
+        )
+        try Task.checkCancellation()
+        _ = try await ConversationStore.shared.completeAgentTurn(
+            userMessageID: userMessageID,
+            userStatus: "sent",
+            agentText: reply.text,
+            conversationID: self.conversationID,
+            sourceDevice: SourceDevice.current
+        )
+        await SettingsManager.shared.recordGatewayChatSuccess(
+            for: snapshot.ref,
+            dispatchSignature: dispatchChatSignature
+        )
+        quickStampMessageIDs.remove(userMessageID)
+        await reload()
+        return reply
     }
 
     /// Start the full send in a retained task, but return to the composer as
@@ -5730,6 +5789,7 @@ final class ConversationDetailViewModel {
                 fileServerReady: readyOutputLane != nil,
                 userMessageID: userMessageID,
                 registry: toolRegistry,
+                inputMode: retryInputMode,
                 requestHadHistoryImages: requestHadHistoryImages
             )
             return
@@ -5841,6 +5901,48 @@ final class ConversationDetailViewModel {
             outcome: .failed,
             appErrorCode: (error.unwrappedAppError ?? .remoteAgentUnreachable).errorCode
         )
+    }
+
+    /// THE LEDGER BOUNDARY for a tool turn: one dispatch, ONE content-free row,
+    /// opened before the first hop and closed once after the loop ends. A hop is
+    /// not a retry (docs/agent-tools-spec-delta.md §3), so the loop's later hops
+    /// never touch the ledger — this mirrors the macOS `sendUserTurn` branch.
+    /// `store` is injectable so the suite can pin the boundary with an in-memory
+    /// store; production callers take `.shared`.
+    static func runToolTurnWithinAttemptRow(
+        store: ConversationStore = .shared,
+        draft: GatewayAttemptDraft,
+        _ body: () async throws -> RemoteAgentReply
+    ) async throws -> RemoteAgentReply {
+        try Task.checkCancellation()
+        let attemptContext = await store.beginGatewayAttempt(draft: draft)
+        try Task.checkCancellation()
+        do {
+            let reply = try await body()
+            await store.terminalizeGatewayAttempt(
+                TerminalAttemptObservation(
+                    attemptID: attemptContext?.attemptID,
+                    completedAt: reply.completedAt,
+                    outcome: .succeeded,
+                    metadata: reply.metadata
+                )
+            )
+            return reply
+        } catch let cancellation as CancellationError {
+            await store.terminalizeGatewayAttempt(
+                TerminalAttemptObservation(
+                    attemptID: attemptContext?.attemptID,
+                    completedAt: Date(),
+                    outcome: .cancelled
+                )
+            )
+            throw cancellation
+        } catch {
+            await store.terminalizeGatewayAttempt(
+                Self.terminalObservation(for: error, attemptID: attemptContext?.attemptID)
+            )
+            throw error
+        }
     }
 
     /// The ledger origin for a Mac dispatch, from the surface that is RUNNING
