@@ -59,6 +59,20 @@ Always-on execution — hosting, serving files to an agent, background jobs and 
 
 This is not in tension with having no backend of our own. The always-on server is *the user's*.
 
+### The device runs tools, and only for an engine the user declared tool-capable
+
+Conduck has been a thin client throughout: the agent runtime — the tool-call loop, the file system, the long-running jobs — belongs to the user's gateway, and the device sends text and receives text. This moves that boundary for one lane, and only one.
+
+A custom OpenAI-compatible endpoint — or a built-in gateway the user has declared tool-capable — may run its tool loop on the device. Its requests carry a declared `tools` array; a reply that carries `tool_calls` is executed against a local allow-list; results go back as `tool` messages and the request is re-issued until the model produces final text. The loop adds no wire state: every hop is a complete client-owned body, and the on-device conversation store stays the authority.
+
+**Why one lane and not every lane:** the people who need this are the ones running their own engine at home, where no gateway-side runtime exists to hold tools and the alternative is a feature locked behind standing up a server. The hosted lane stays visibly second-class — chat-only, no tools, no loop — for the reason the on-ramp decision already gives.
+
+The confirmation here binds, unlike the client-side one the transcript decision rejects: authority lives on the same device as the confirmation. Each tool is still confirmed by the user on first use, revocable, and the transcript names what ran — a record of what the app was allowed to touch, not a guard on a door the authority does not pass through.
+
+Tool execution is confined to the in-app chat surface. Headless quick capture, the Watch, and CarPlay turns keep the one-hop, tool-less shape: a background upload task buffers exactly one body, and a loop would need one task per hop across suspension. The transcript decision's rejection of "review before a transcript reaches a tool-capable agent" stands unchanged — those surfaces still dispatch without review, and they still reach no local tool.
+
+**Rejected:** a general agent runtime for every engine — the hosted lane would inherit tools and stop being an on-ramp; probing for tool support from status or body — capability is declared per engine, per the no-probe rule; tool execution on custom gateways — the user's own engine is precisely where no runtime exists to hold them.
+
 ### The hosted-model lane is an on-ramp, not the product
 
 A user with no gateway can point Conduck at a hosted model service under their own key and have working multi-turn chat immediately. This lane is deliberately limited: no agent tools, no agent loop, and no file lane. Attachments still work — an image or a text file rides inline to the model exactly as it does everywhere else — but there is no file server to upload a binary to, and no way for the agent to hand a file back. Those need a real gateway.
@@ -279,6 +293,8 @@ That last reader is the one place the two meet, and it reads in one direction on
 
 Deep links from a notification bypass the landing preference entirely, and the Watch and CarPlay ignore it, because neither is a cold launch into a main window. On the Mac it is the menu bar that reads it, binding the quick lane at launch rather than a window.
 
+**The tool loop is device-side and hop-limited.** A tool turn is at most `Constants.kToolsHopsPerTurn` sequential requests; a hop is never presented as a retry, a failed hop fails the turn, offers Try Again, and nothing re-sends on its own. The ledger rule is unchanged: a tool turn is one dispatch — one content-free record. Tool execution exists only in the in-app chat surface — headless quick capture, the Watch, and CarPlay stay one-hop and tool-less, because a background task buffers exactly one body.
+
 ### The gateway hop never retries by itself; speech recognition does
 
 A failed send surfaces to the user as a tappable Try Again. Nothing re-sends in the background. Speech recognition, by contrast, does own a retry loop with a per-error budget.
@@ -478,6 +494,8 @@ The properties that hold across every surface:
 
 Assuming the surfaces behave alike is the most common way to get this wrong. The README lists what each one can trigger; what follows is only what that list cannot tell you.
 
+**Tools run on no surface but the in-app chat.** Quick capture, the Watch and CarPlay keep the one-hop, tool-less shape: a background upload task buffers exactly one body, and a loop would need one task per hop across suspension.
+
 **macOS has no background sessions.** A turn stranded by quitting mid-send has no delegate left to mark it failed — which is why quitting with a turn in flight asks for confirmation there and on no other surface. Both platforms sweep for stranded turns at launch and again after a delay — the second pass exists because a quick relaunch finds the turn not yet old enough to sweep — but the Mac has no live-task registry to exclude in-flight work, which iOS does. **The menu bar owns a Work door of its own**: a global hotkey that captures to the desk, or, in text mode, opens the compose surface Work-only — no Ask affordance, its text held apart from the chat draft, because one surface must never mean one composition when Chat's Return reaches a gateway.
 
 **The Watch is not a remote control for the phone.** It records locally, and where the clip goes depends on the provider: it reaches the phone only when transcription is on-device or a custom endpoint, a cloud speech provider uploads straight from the wrist, and the gateway hop always goes wrist-to-gateway. **A Work voice capture always relays**, whichever provider is chosen, because the phone writes its card. The wrist has text entry but no configuration UI — setup is taught on the phone.
@@ -520,7 +538,7 @@ Two smaller rules about audio on disk, easily undone:
 - **Scratch files must carry a filename prefix the sweeper recognises.** Without one a file is not merely unswept but unreclaimable — no rule broad enough to catch it could spare other frameworks' files in the same shared directory. That mistake has been made three times, so a test scans for it.
 - **Capture filenames are random, not timestamped, and the sweeper logs nothing.** The names contain nothing sensitive, but a listing of timestamps would disclose when the user was recording.
 
-**Outbound traffic** goes to Apple — the private iCloud mirror, the key-value store, and the on-device speech-model download — and otherwise to exactly three destinations, all chosen and paid for by the user: their speech provider, the AI they configured, and a gateway's file server where it has one. Attachments sent to a file server keep their metadata; the copy sent inline is downsized with metadata stripped.
+**Outbound traffic** goes to Apple — the private iCloud mirror, the key-value store, and the on-device speech-model download — and otherwise to exactly three destinations, all chosen and paid for by the user: their speech provider, the AI they configured, and a gateway's file server where it has one. **A fourth joins them when the user has enabled a web-search provider**: the query text the model asked for, plus the user's network identity as seen by any web service. The provider is user-chosen and user-paid like the others; "no server of ours" is unchanged — it is a third party, in the same row as the speech provider. Attachments sent to a file server keep their metadata; the copy sent inline is downsized with metadata stripped.
 
 One non-obvious threat: the audio package brings in a model-hub client and a machine-learning runtime transitively, so code capable of fetching a model from a third-party host **is compiled into the shipped binary**. Nothing calls it: the voice-activity model is loaded from the app bundle, and a missing resource fails the CarPlay session closed rather than fetching one. The guarantee is a property of the call graph, not the dependency list, which is why "make it degrade gracefully" is the wrong instinct: it would mean a silent third-party request from someone's car.
 
@@ -531,6 +549,8 @@ One non-obvious threat: the audio package brings in a model-hub client and a mac
 Conduck keeps a private ledger of gateway attempts — one record for each time a turn is dispatched to the user's AI — alongside the conversations, in the same local database and optional private iCloud mirror. It exists so the app can tell the user how their own setup is behaving. The measurement is as local as the conversation it describes, and there is nowhere for it to go.
 
 **The ledger is content-free, and that is a release-blocking constraint rather than a preference.** A record carries identifiers, timings, an outcome, a stable local error code, and the handful of things the gateway itself reported. It never carries what was said, where it was sent, or what authenticated it — no prompt or reply text, no address or host, no token, no gateway name, no provider error string, no HTTP status. The gateway a record belongs to is stored as the same opaque reference a conversation binds to, and the name a person reads is resolved when a screen is drawn rather than written down. The few strings that do arrive from the wire are bounded by the same limit the app already applies to a model name and are rejected outright when they contain control or bidirectional-control characters, because a ledger is read back into an interface and text from someone else's server is untrusted input.
+
+**Tool text is wire text, on the ledger's precedent.** Tool-call arguments, search results, and any generated content re-entering the model are untrusted wire input: bounded length, control and bidirectional characters rejected. File names, URLs, and search text never appear in a log at any level — `LoggingPrivacyDriftGuardTests` scans source for it. Generated images leave as ordinary attachments: the inline copy downsized with metadata stripped.
 
 **Why:** "there is nothing to disclose because there is no server" holds only while what is stored could not embarrass the user if it were disclosed anyway. Usage data is precisely where that discipline erodes, one convenient field at a time — a host here, a status code there, each defensible alone.
 
