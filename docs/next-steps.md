@@ -1,9 +1,9 @@
 # Next steps
 
-Snapshot: **2026-12-14**, branch `main`, 13 commits ahead of `origin/main`
-(unpushed). The only active workstream is the on-device agent tools lane.
-Design and phase gates: [`agent-tools-plan.md`](agent-tools-plan.md). Decision
-record: [`agent-tools-spec-delta.md`](agent-tools-spec-delta.md).
+Snapshot: **2026-12-24**, branch `main`. The only active workstream is the
+on-device agent tools lane. Design and phase gates:
+[`agent-tools-plan.md`](agent-tools-plan.md); its decision record was merged
+into `docs/ai-context/spec.md` on 2026-12-23 (owner-approved).
 
 This file is the single list of what is outstanding. When a task is done,
 delete it. Do not turn this into a history.
@@ -95,16 +95,21 @@ finishes. Do not start a second test run while one is going.
 These need an owner decision. An AI agent must not begin them. If asked to,
 ask the owner the question in each item.
 
-- **Register `file_system` in `AgentToolRegistry.current()`.** It lets a model
-  write files. Which roots should it reach (app container only, or
-  user-picked folders)? The picker and security-scoped bookmarks are not built.
-  Per `spec-delta` this is a boundary change.
-- **Wire `generate_image` to `ImagePlayground`.** It cannot be tested on a
-  simulator and needs a device with Apple Intelligence.
-- **Merge the spec delta into `spec.md`.** `spec.md` has two rules against
-  adding text and a size guard. The owner decides what, if anything, goes in.
-- **Open the Phase 0 issue.** GitHub issues are disabled on the repo.
-- **Push the 13 local commits.**
+- ~~**Register `file_system` in `AgentToolRegistry.current()`.**~~ Done
+  (2026-12-23, commit `3e23ed2`): scoped to the app container only — owner
+  decision; user-picked folders need the picker and security-scoped bookmarks,
+  which are not built.
+- ~~**Merge the spec delta into `spec.md`.**~~ Done (2026-12-23, commit
+  `993624b`): the owner-approved boundary move merged in the document's voice.
+  Note: an earlier commit (`a0349de`) deleted the delta file while claiming
+  the merge; `993624b` is the real merge.
+- **Wire `generate_image` to `ImagePlayground`.** Owner declined (2026-12-23):
+  cannot be tested on a simulator and needs a device with Apple Intelligence.
+  The seam ships; concrete wiring stays deferred. If revisited, it must happen
+  on a real device.
+- **Open the Phase 0 issue.** GitHub issues are disabled on the repo — owner
+  action only.
+- **Push the local commits.** Never done automatically; owner action only.
 - **Add a CHANGELOG entry.** Only when a build is cut and tagged.
 - **`UsageGatewayDetailView.swift:36` TODO** (fold two helper sets together):
   unrelated to this workstream.
